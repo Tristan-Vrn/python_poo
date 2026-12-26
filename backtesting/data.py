@@ -3,15 +3,26 @@
 import csv
 import time
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, time as day_time, timedelta
 from functools import wraps
 from math import isfinite
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
 
 from .exceptions import DataError
 
 
 class DataSource(ABC):
+    # Une source en mémoire n'a pas nécessairement de dossier ni de date de collecte.
+    directory: Path | None = None
+    snapshot_date: date | None = None
+    unverified_listings: tuple[str, ...] = ()
+
+    def __init__(self):
+        self.listed_on = {}
+
     @abstractmethod
     def get_universe(self, category=None, assets=None):
         """Associe les identifiants CoinGecko aux paires Binance USDT."""
@@ -23,6 +34,24 @@ class DataSource(ABC):
     @abstractmethod
     def get_market_caps(self, assets, start, end):
         """Capitalisations historiques en USD."""
+
+    def _check_price_starts(self, prices, first_seen, start, end):
+        uncertain = []
+        for asset, listing in self.listed_on.items():
+            if asset in first_seen and first_seen[asset] < listing:
+                raise DataError(f"Clôture antérieure à la cotation de {asset}.")
+            expected = max(start, listing)
+            if expected <= end and asset not in prices.get(expected, {}):
+                raise DataError(f"Clôture manquante pour {asset} le {expected}.")
+        for asset, first in first_seen.items():
+            if asset in self.listed_on:
+                continue
+            # Un cours plus ancien prouve que la paire cotait déjà au début de la fenêtre.
+            if first < start and asset not in prices.get(start, {}):
+                raise DataError(f"Clôture manquante pour {asset} le {start}.")
+            if first > start:
+                uncertain.append(asset)
+        self.unverified_listings = tuple(sorted(uncertain))
 
 
 def positive(value):
@@ -46,6 +75,7 @@ def check_universe(pairs, assets):
 
 class CSVSource(DataSource):
     def __init__(self, directory):
+        super().__init__()
         self.directory = Path(directory)
 
     def _rows(self, name, columns):
@@ -64,6 +94,8 @@ class CSVSource(DataSource):
 
     def get_universe(self, category=None, assets=None):
         pairs = {}
+        self.listed_on.clear()
+        snapshots = set()
         for row in self._rows("universe", ("coin_id", "symbol", "category")):
             asset, symbol = row["coin_id"], row["symbol"]
             if category and category not in row["category"].split("|"):
@@ -72,17 +104,30 @@ class CSVSource(DataSource):
                 continue
             if not asset or not symbol.endswith("USDT") or asset in pairs:
                 raise DataError(f"Paire invalide ou dupliquée pour {asset}.")
+            try:
+                stamp = row.get("snapshot_date")
+                snapshots.add(date.fromisoformat(stamp) if stamp else None)
+                if row.get("listed_on"):
+                    self.listed_on[asset] = date.fromisoformat(row["listed_on"])
+            except ValueError as exc:
+                raise DataError(f"Date d'univers invalide pour {asset}.") from exc
             pairs[asset] = symbol
+        if len(snapshots) > 1:
+            raise DataError("Les actifs ne proviennent pas de la même photographie.")
+        self.snapshot_date = snapshots.pop() if snapshots else None
         return check_universe(pairs, assets)
 
     def _series(self, name, field, assets, start, end):
         result = {}
+        first_seen = {}
         for row in self._rows(name, ("date", "coin_id", field)):
             asset = row["coin_id"]
             if asset not in assets:
                 continue
             try:
                 day = date.fromisoformat(row["date"])
+                if name == "prices" and day <= end:
+                    first_seen[asset] = min(day, first_seen.get(asset, day))
                 if not start <= day <= end:
                     continue
                 values = result.setdefault(day, {})
@@ -91,6 +136,8 @@ class CSVSource(DataSource):
                 values[asset] = positive(row[field])
             except ValueError as exc:
                 raise DataError(f"Date ou valeur invalide dans {name} pour {asset}.") from exc
+        if name == "prices":
+            self._check_price_starts(result, first_seen, start, end)
         return result
 
     def get_prices(self, assets, start, end):
@@ -101,14 +148,19 @@ class CSVSource(DataSource):
 
 
 def rate_limited(calls_per_minute):
-    """Espace les départs de requêtes CoinGecko d'une même source."""
+    """Un seul budget CoinGecko pour les instances du processus."""
     def decorate(method):
+        lock = Lock()
+        next_request = 0
+
         @wraps(method)
         def wrapper(self, *args, **kwargs):
-            delay = self._next_request - time.monotonic()
-            if delay > 0:
-                time.sleep(delay)
-            self._next_request = time.monotonic() + 60 / calls_per_minute
+            nonlocal next_request
+            with lock:
+                delay = next_request - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+                next_request = time.monotonic() + 60 / calls_per_minute
             return method(self, *args, **kwargs)
         return wrapper
     return decorate
@@ -121,12 +173,14 @@ def midnight(day):
 class APISource(DataSource):
     """Un répertoire neuf par collecte, relisible ensuite par CSVSource."""
 
-    def __init__(self, directory):
+    def __init__(self, directory, tag_category=None):
         from binance.client import Client
         from pycoingecko import CoinGeckoAPI
 
+        super().__init__()
         self.directory = Path(directory)
-        self._next_request = 0
+        self.tag_category = tag_category
+        self._categories = {}
         self.gecko = CoinGeckoAPI(retries=0)
         self.gecko.request_timeout = 20
         self.binance = Client(ping=False, requests_params={"timeout": 20})
@@ -169,16 +223,20 @@ class APISource(DataSource):
     def get_universe(self, category=None, assets=None):
         wanted = set(assets or [])
         pairs = {}
+        theme = category or self.tag_category
+        members = set()
         try:
-            if category:
+            if theme:
                 categories = self._request(self.gecko.get_coins_categories_list)
-                if category not in {row["category_id"] for row in categories}:
-                    raise DataError(f"Thème CoinGecko inconnu : {category}.")
-                members = self._pages(self.gecko.get_coins_markets, "usd",
-                                      category=category, per_page=250, size=250)
-                wanted = {row["id"] for row in members}
-                if not wanted:
-                    raise DataError(f"Thème vide : {category}.")
+                if theme not in {row["category_id"] for row in categories}:
+                    raise DataError(f"Thème CoinGecko inconnu : {theme}.")
+                rows = self._pages(self.gecko.get_coins_markets, "usd",
+                                   category=theme, per_page=250, size=250)
+                members = {row["id"] for row in rows}
+                if not members:
+                    raise DataError(f"Thème vide : {theme}.")
+                if category:
+                    wanted = members
             tickers = self._pages(self.gecko.get_exchanges_tickers_by_id, "binance",
                                   size=100, key="tickers")
             for row in tickers:
@@ -193,14 +251,18 @@ class APISource(DataSource):
         except Exception as exc:
             raise DataError("Impossible de récupérer l'univers CoinGecko.") from exc
         self._pairs = check_universe(pairs, assets)
-        self._save("universe", ("coin_id", "symbol", "category"),
-                   ((asset, symbol, category or "") for asset, symbol in self._pairs.items()))
+        if theme and not members.intersection(self._pairs):
+            raise DataError(f"Aucun membre du thème {theme} dans l'univers demandé.")
+        self.snapshot_date = datetime.now(UTC).date()
+        self._categories = {a: theme if a in members else "" for a in self._pairs}
         return self._pairs
 
     def get_prices(self, assets, start, end):
         if end >= datetime.now(UTC).date():
             raise DataError("Binance exige des journées UTC entièrement clôturées.")
         prices = {}
+        first_seen = {}
+        self.listed_on.clear()
         for asset in assets:
             try:
                 candles = self.binance.get_historical_klines(
@@ -210,9 +272,23 @@ class APISource(DataSource):
                 for candle in candles:
                     day = datetime.fromtimestamp(candle[0] / 1000, UTC).date()
                     if start <= day <= end:
+                        if asset in prices.get(day, {}):
+                            raise DataError(f"Doublon Binance pour {asset} le {day}.")
                         prices.setdefault(day, {})[asset] = positive(candle[4])
+                        first_seen[asset] = min(day, first_seen.get(asset, day))
+                if asset not in prices.get(start, {}):
+                    # Vérifier la première bougie de la paire, pas la création du token.
+                    earliest = self.binance.get_klines(symbol=self._pairs[asset], interval="1d",
+                                                       startTime=0, limit=1)
+                    self.listed_on[asset] = datetime.fromtimestamp(earliest[0][0] / 1000, UTC).date()
+            except DataError:
+                raise
             except Exception as exc:
                 raise DataError(f"Erreur de clôture Binance pour {asset}.") from exc
+        self._check_price_starts(prices, first_seen, start, end)
+        self._save("universe", ("coin_id", "symbol", "category", "snapshot_date", "listed_on"),
+                   ((a, pair, self._categories[a], self.snapshot_date, self.listed_on.get(a))
+                    for a, pair in self._pairs.items()))
         self._save_series("prices", "close", prices)
         return prices
 
@@ -233,3 +309,19 @@ class APISource(DataSource):
                 raise DataError(f"Erreur de capitalisation CoinGecko pour {asset}.") from exc
         self._save_series("market_caps", "market_cap", caps)
         return caps
+
+
+@contextmanager
+def api_collection(directory, tag_category=None):
+    """Ne publier les CSV qu'après une simulation intégralement réussie."""
+    folder = Path(directory)
+    try:
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        if folder.exists() and any(folder.iterdir()):
+            raise DataError(f"Dossier non vide : {folder}. Choisir un dossier neuf.")
+        # Sur le même disque, le renommage publie tous les fichiers en une opération.
+        with TemporaryDirectory(dir=folder.parent, prefix=".collecte-") as temp:
+            yield APISource(temp, tag_category)
+            Path(temp).rename(folder)
+    except OSError as exc:
+        raise DataError(f"Impossible de publier la collecte dans {folder}.") from exc

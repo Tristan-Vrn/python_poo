@@ -5,15 +5,23 @@ from dataclasses import dataclass
 from datetime import date
 from math import sqrt
 from pathlib import Path
-from statistics import mean, stdev
+from statistics import mean
 
 from .exceptions import DataError
+from .signals import daily_volatility
 
 
 def compute_metrics(values, risk_free_rate=0):
     returns = [b / a - 1 for a, b in zip(values, values[1:])]
-    total = values[-1] / values[0] - 1
-    daily_vol = stdev(returns) if len(returns) >= 2 else None
+    growth = values[-1] / values[0]
+    annualized = None
+    if returns:
+        try:
+            annualized = growth ** (365 / len(returns)) - 1
+        except OverflowError:
+            # Une extrapolation hors plage ne doit pas invalider les autres mesures.
+            annualized = None
+    daily_vol = daily_volatility(returns) if len(returns) >= 2 else None
     daily_rf = (1 + risk_free_rate) ** (1 / 365) - 1
     peak = values[0]
     drawdown = 0
@@ -21,8 +29,8 @@ def compute_metrics(values, risk_free_rate=0):
         peak = max(peak, value)
         drawdown = min(drawdown, value / peak - 1)
     return {
-        "total_return": total,
-        "annualized_return": (1 + total) ** (365 / len(returns)) - 1 if returns else None,
+        "total_return": growth - 1,
+        "annualized_return": annualized,
         "annualized_volatility": daily_vol * sqrt(365) if daily_vol is not None else None,
         "sharpe": (mean(returns) - daily_rf) / daily_vol * sqrt(365) if daily_vol else None,
         "max_drawdown": drawdown,
@@ -36,12 +44,21 @@ class BacktestResult:
     effective_weights: dict[date, dict[str, float]]
     metrics: dict[str, float | None]
     initial_value: float
-    data_dir: Path
+    data_dir: Path | None = None
+    snapshot_date: date | None = None
+    unverified_listings: tuple[str, ...] = ()
 
     def __str__(self):
         first, last = next(iter(self.track_record)), next(reversed(self.track_record))
         lines = [f"Backtest du {first} au {last}",
                  f"Indice final (base 100) : {self.track_record[last]:.2f}"]
+        lines.append(f"Univers fixe : {self.snapshot_date or 'date non renseignée'}")
+        if self.snapshot_date is None or self.snapshot_date >= first:
+            lines.append("Composition historique non garantie : biais de survivance possible.")
+        if self.unverified_listings:
+            lines.append("Début de cotation non vérifié : " + ", ".join(self.unverified_listings))
+        if first != last and self.metrics["annualized_return"] is None:
+            lines.append("Annualisation hors plage numérique.")
         labels = {
             "total_return": "Rendement total",
             "annualized_return": "Rendement annualisé",

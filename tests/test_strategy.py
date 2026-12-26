@@ -39,6 +39,22 @@ def test_inverse_volatility_and_filtering():
         strategy.compute_weights({"a": [10, 10, 10]}, {})
 
 
+def test_rounding_noise_is_not_investable_risk():
+    strategy = build_strategy({"period": 4, "weighting": "inverse_volatility"})
+    with pytest.raises(StrategyError, match="nulle"):
+        strategy.compute_weights({"a": [100 * 1.01 ** day for day in range(5)]}, {})
+
+
+def test_common_history_does_not_change_signal_period():
+    strategy = build_strategy({"signal": "momentum", "period": 1, "min_history": 3, "top_n": 1})
+    histories = {"a": [1, 10, 9], "b": [10, 10, 11], "new": [1, 10]}
+    assert strategy.compute_weights(histories, {}) == {"b": 1}
+    with pytest.raises(ConfigurationError, match="min_history"):
+        build_strategy({"min_history": 0})
+    with pytest.raises(ConfigurationError, match="classement"):
+        build_strategy({"top_n": 10})
+
+
 def test_redistribution_may_need_several_passes():
     weights = MaxWeight(0.4).apply({"a": 0.8, "b": 0.18, "c": 0.02})
     assert weights == pytest.approx({"a": 0.4, "b": 0.4, "c": 0.2})

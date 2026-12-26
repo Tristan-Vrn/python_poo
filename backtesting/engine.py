@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 from math import isfinite
 from pathlib import Path
 
-from .data import APISource, CSVSource
+from .data import CSVSource, api_collection
 from .exceptions import ConfigurationError, DataError
 from .portfolio import Portfolio
 from .results import BacktestResult, compute_metrics
@@ -34,12 +34,20 @@ class BacktestEngine:
         except OverflowError as exc:
             raise ConfigurationError("Fenêtre historique trop longue.") from exc
         assets = self.source.get_universe(universe.get("category"), universe.get("assets"))
+        snapshot = self.source.snapshot_date
+        if universe.get("require_prior_snapshot") and (snapshot is None or snapshot >= start):
+            raise DataError("Une photographie datée avant le début du backtest est requise.")
         prices = self.source.get_prices(assets, first, end)
+        # Seule une première cotation vérifiée peut justifier une série entièrement vide.
+        assets = {a: pair for a, pair in assets.items()
+                  if self.source.listed_on.get(a, end) <= end}
         missing = set(assets)
         for closes in prices.values():
             missing.difference_update(closes)
         if missing:
             raise DataError(f"Aucune clôture pour {sorted(missing)}.")
+        if universe.get("strict_history") and self.source.unverified_listings:
+            raise DataError(f"Début de cotation non vérifié : {self.source.unverified_listings}.")
         caps = {}
         if self.strategy.needs_caps:
             caps = self.source.get_market_caps(assets, start - DAY, end - DAY)
@@ -66,17 +74,27 @@ class BacktestEngine:
                 histories[asset].append(close)
 
         metrics = compute_metrics(list(track.values()), risk_free_rate)
-        return BacktestResult(track, targets, effective, metrics, initial_value, self.source.directory)
+        return BacktestResult(track, targets, effective, metrics, initial_value,
+                              self.source.directory, snapshot, self.source.unverified_listings)
 
 
 def validate_universe(universe):
     if not isinstance(universe, dict):
         raise ConfigurationError("universe doit être un dictionnaire.")
+    flags = {"strict_history", "require_prior_snapshot"}
+    for key in flags:
+        if key in universe and type(universe[key]) is not bool:
+            raise ConfigurationError(f"{key} doit être un booléen.")
+    keys = universe.keys() - flags
     category, assets = universe.get("category"), universe.get("assets")
     if universe.get("type") == "thematic":
-        if set(universe) != {"type", "category"} or not isinstance(category, str) or not category:
+        if keys != {"type", "category"} or not isinstance(category, str) or not category:
             raise ConfigurationError("Un univers thématique exige un identifiant category.")
-    elif universe.get("type") == "market" and set(universe) <= {"type", "assets"}:
+    elif universe.get("type") == "market" and keys <= {"type", "assets", "tag_category"}:
+        if "tag_category" in keys:
+            tag = universe["tag_category"]
+            if not isinstance(tag, str) or not tag:
+                raise ConfigurationError("tag_category doit être un identifiant de thème.")
         if "assets" in universe and (not isinstance(assets, list) or not assets
                                      or not all(isinstance(a, str) and a for a in assets)):
             raise ConfigurationError("assets doit contenir des identifiants CoinGecko.")
@@ -110,11 +128,15 @@ def run_backtest(config):
     strategy = build_strategy(config.get("strategy", {}))
     if "data_dir" in config and not isinstance(config["data_dir"], (str, Path)):
         raise ConfigurationError("data_dir doit être un chemin.")
+    arguments = (start, end, universe, frequency, initial, rate)
     if config.get("source", "csv") == "csv":
         source = CSVSource(config.get("data_dir", "data/example"))
-    elif config["source"] == "api":
-        folder = Path("data/downloads") / datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-        source = APISource(config.get("data_dir", folder))
-    else:
+        return BacktestEngine(source, strategy).run(*arguments)
+    if config["source"] != "api":
         raise ConfigurationError("Source attendue : csv ou api.")
-    return BacktestEngine(source, strategy).run(start, end, universe, frequency, initial, rate)
+    default = Path("data/downloads") / datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    folder = Path(config.get("data_dir", default))
+    with api_collection(folder, universe.get("tag_category")) as source:
+        result = BacktestEngine(source, strategy).run(*arguments)
+    result.data_dir = folder
+    return result

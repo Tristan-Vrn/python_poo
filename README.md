@@ -4,6 +4,11 @@ Le moteur simule un portefeuille de cryptomonnaies à partir de clôtures quotid
 Les stratégies sont acheteuses uniquement, sans emprunt, frais ni glissement de prix.
 Le projet utilise la bibliothèque standard pour les calculs, les dates et les CSV.
 
+**Que mesure le backtest ?** La performance d'une règle dans un **univers fixe**.
+Le classement et les poids changent aux rééquilibrages, mais une liste de paires
+téléchargée aujourd'hui ne reconstitue pas les marchés passés. La date de cette
+photographie et les incertitudes de cotation sont affichées avec le résultat.
+
 ## Premier essai hors ligne
 
 Depuis la racine du dépôt avec Python 3.12, exécuter les commandes suivantes.
@@ -71,6 +76,11 @@ tous les actifs à poids égaux et un rééquilibrage mensuel.
   privilégie les plus grosses capitalisations, les plus fortes hausses ou les risques
   les plus faibles. Les égalités sont départagées par identifiant alphabétique.
 - `top_n` conserve au maximum N actifs admissibles. Omettre ce champ pour les garder tous.
+  Le signal `all` ne distingue pas les actifs : demander un top N avec ce signal
+  est refusé pour éviter une sélection purement alphabétique.
+- `strategy.min_history` impose un nombre minimal de clôtures passées (1 par défaut).
+  L'exigence effective est le maximum de ce minimum et des besoins du signal et de la
+  pondération. Ce paramètre ne change pas la durée de calcul du signal.
 - `weighting` accepte `equal`, `market_cap` ou `inverse_volatility`.
   La fenêtre `period` commune au signal et à la pondération vaut 30 jours par défaut.
 - `max_weight` est une fraction de 0 exclu à 1 inclus. Après plafonnement,
@@ -126,28 +136,246 @@ assert live == replay
 ```
 
 Chaque collecte utilise un nouveau dossier horodaté sous `data/downloads/` ou le
-chemin choisi dans `data_dir`. Les fichiers existants sont protégés contre l'écrasement.
-Le mode CSV attend les mêmes colonnes UTF-8 que celles du dossier de démonstration.
+chemin choisi dans `data_dir` (absent ou vide). Le moteur écrit d'abord dans un dossier
+temporaire voisin. Il ne rend la collecte disponible sous le nom demandé qu'après le
+succès du backtest. En cas d'erreur, corriger la cause et relancer : pas de mélange
+avec une tentative précédente. Un dossier non vide est refusé, pas écrasé.
+
+Les fichiers sont en UTF-8. Les trois colonnes d'origine de l'univers restent acceptées.
 
 | Fichier | Colonnes | Rôle |
 |---|---|---|
-| `universe.csv` | `coin_id,symbol,category` | Une paire USDT par actif, catégorie vide ou thèmes séparés par `|` |
+| `universe.csv` | `coin_id,symbol,category` ; en option `snapshot_date,listed_on` | Paire USDT, thèmes séparés par `\|`, date de l'univers et première cotation vérifiée si nécessaire |
 | `prices.csv` | `date,coin_id,close` | Clôture Binance en USDT par jour UTC |
 | `market_caps.csv` | `date,coin_id,market_cap` | Capitalisation CoinGecko en USD si nécessaire |
 
 Les tickers sont paginés par 100 et les membres d'un thème par 250. Le décorateur
-`rate_limited` espace les appels CoinGecko de 12 secondes par instance. Le quota
-est partagé par adresse IP. Un univers entier peut demander des heures et rencontrer
-une limite du fournisseur. Commencer par une liste courte et conserver les CSV.
-La bibliothèque Binance assure la pagination des bougies. Le mode thématique
-enregistre uniquement la catégorie demandée. Pour étudier un autre thème, il faut
-disposer des données correspondantes.
+`rate_limited` espace les appels CoinGecko de 12 secondes pour toutes les instances
+du même processus (environ 5 appels/minute, selon le sujet). Le quota par IP reste
+partagé avec les autres processus et machines : organiser **une collecte pour le groupe**.
+Un refus HTTP 429 remonte en `DataError` ; attendre avant de relancer. La bibliothèque
+Binance assure la pagination des bougies.
+
+## Étude 2026 : données réelles du 1er mars au 30 novembre
+
+Le dossier [data/study_2026](data/study_2026/) est indépendant de l'exemple fictif.
+Il contient **20 paires au comptant choisies avant les calculs**, sans stablecoin
+parmi les actifs candidats. USDT est la devise de cotation. Il ne s'agit pas des
+20 premières capitalisations historiques de Binance.
+
+| Fichier | Couverture UTC par actif | Lignes hors en-tête |
+|---|---|---:|
+| [Univers](data/study_2026/universe.csv) | Paires et catégorie CoinGecko observées le 26/12/2026 ; première bougie journalière de chaque paire sur Binance | 20 |
+| [Clôtures](data/study_2026/prices.csv) | Binance, USDT, du 29/01 au 30/11 inclus : 31 cours de préparation puis 275 cours d'étude | 6 120 |
+| [Capitalisations](data/study_2026/market_caps.csv) | CoinGecko, USD, du 28/02 au 29/11 inclus : une observation à 00:00 UTC par jour | 5 500 |
+
+Les 31 cours antérieurs au 1er mars donnent 30 rendements pour le premier signal.
+Pour une décision en J, la capitalisation de J−1 est **celle de minuit UTC**,
+pas celle de la clôture Binance de J−1. Par exemple, le 1er mars, le moteur
+utilise la capitalisation du 28 février à 00:00 UTC et les cours jusqu'à la
+clôture du 28 février. Il n'utilise pas la capitalisation du 1er mars.
+
+Le paramètre de collecte `universe.tag_category` étiquette les membres du thème
+sans retirer les autres actifs. Dans cet échantillon, CoinGecko classe **AAVE,
+ENA, INJ, LINK, ONDO et UNI** dans `decentralized-finance-defi`. C'est la
+composition observée après la période, pas une preuve d'appartenance passée.
+Conserver cet instantané pour reproduire l'étude : une nouvelle collecte peut
+donner un univers différent.
+
+### Audit des 20 cryptomonnaies
+
+Les dates des deux séries sont **inclusives, en 2026 et en UTC**. La première
+bougie concerne la paire Binance contre USDT, pas la création du token.
+« Manques » donne le nombre de clôtures puis de capitalisations absentes.
+« Commun » compte les décisions où l'actif peut concourir aux **deux top 10,
+au momentum 30 jours et à la faible volatilité 30 jours**. Être admissible ne
+signifie pas être retenu. Les deux dernières colonnes indiquent l'accès à
+l'indice DeFi et à la référence Bitcoin Buy & Hold.
+
+| Actif | 1re bougie | Clôtures | Capitalisations | Manques | Commun | DeFi | Référence |
+|---|---|---|---|---:|---:|:---:|:---:|
+| AAVE | 15/10/2020 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Oui | Non |
+| ADA | 17/04/2018 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Non | Non |
+| AVAX | 22/09/2020 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Non | Non |
+| BNB | 06/11/2017 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Non | Non |
+| BTC | 17/08/2017 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Non | Oui |
+| DOGE | 05/07/2019 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Non | Non |
+| ENA | 02/04/2024 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Oui | Non |
+| ETH | 17/08/2017 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Non | Non |
+| HBAR | 29/09/2019 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Non | Non |
+| INJ | 21/10/2020 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Oui | Non |
+| LINK | 16/01/2019 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Oui | Non |
+| LTC | 13/12/2017 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Non | Non |
+| NEAR | 14/10/2020 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Non | Non |
+| ONDO | 11/04/2025 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Oui | Non |
+| SOL | 11/08/2020 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Non | Non |
+| SUI | 03/05/2023 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Non | Non |
+| TRX | 11/06/2018 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Non | Non |
+| UNI | 17/09/2020 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Oui | Non |
+| XLM | 31/05/2018 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Non | Non |
+| XRP | 04/05/2018 | 29/01–30/11 | 28/02–29/11 | 0 / 0 | 9/9 | Non | Non |
+
+**Contrôles effectués.** Les 20 identifiants correspondent à 20 paires distinctes.
+Les 6 120 clôtures et 5 500 capitalisations sont finies, strictement positives,
+sans doublon de clé (date, actif), sans date hors plage et sans trou. Sur les
+6 100 variations de cours entre jours consécutifs, 30 sont nulles ; aucune série
+ne présente trois clôtures identiques d'affilée. Deux cours identiques à deux
+dates différentes ne sont pas un doublon.
+
+Aux neuf premiers jours de mois du 1er mars au 1er novembre, les **180 couples
+(actif, date)** disposent chacun du cours d'exécution de J, des 31 clôtures
+jusqu'à J−1 et de la capitalisation de J−1. Les 180 volatilités sont non nulles
+et inversibles. Les six membres DeFi satisfont les mêmes contrôles (54/54).
+Le plafond envisagé de 30 % y est réalisable : quatre actifs au moins sont requis.
+Le 1er mars est l'achat initial ; les huit dates suivantes sont des rééquilibrages.
+
+**Point atypique conservé : ENA.** Entre le 5 et le 6 octobre à 00:00 UTC, la
+capitalisation passe de 2,436 à 3,342 milliards USD (+37,20 %). Une seconde
+lecture de CoinGecko (`/coins/ethena/market_chart/range`, USD, même période)
+confirme les 275 capitalisations. Le prix USD du même fournisseur n'augmente
+que de 3,31 % : le rapport capitalisation/prix passe d'environ 10,10 à 13,41
+milliards de tokens (+32,80 %). C'est une variation de l'offre **implicite** ;
+ces données ne permettent pas de départager une modification de l'offre et
+une révision du fournisseur. Ce n'est pas un rendement de portefeuille de 37 %.
+Le 6 octobre n'est pas une date de classement mensuel, mais le niveau de
+capitalisation du 31 octobre peut influencer le classement du 1er novembre.
+
+### Contrôler les CSV hors ligne sans lancer de stratégie
+
+Depuis la racine du dépôt, exécuter ce bloc avec Python 3.12. Il ne demande
+ni clé ni client d'API. L'empreinte porte sur les trois textes UTF-8 dans
+l'ordre indiqué, après normalisation des fins de ligne. Elle détecte aussi
+une modification de valeur qui laisserait le nombre de lignes inchangé.
+
+```python
+from datetime import date, timedelta
+from hashlib import sha256
+from pathlib import Path
+from backtesting.data import CSVSource
+from backtesting.signals import Volatility
+
+folder = Path("data/study_2026")
+digest = sha256()
+for name in ("universe.csv", "prices.csv", "market_caps.csv"):
+    digest.update((folder / name).read_text(encoding="utf-8").encode("utf-8"))
+assert digest.hexdigest() == "f6c7f3273705e9a3a9c143454b5d80db0acc7dcb1baaeef5b44215ad61a95921"
+
+source = CSVSource(folder)
+assets = source.get_universe()
+start, end = date(2026, 3, 1), date(2026, 11, 30)
+day = timedelta(days=1)
+prices = source.get_prices(assets, start - 31 * day, end)
+caps = source.get_market_caps(assets, start - day, end - day)
+assert len(assets) == 20 and not source.unverified_listings
+assert source.snapshot_date == date(2026, 12, 26)
+assert all(source.listed_on[a] <= start - 31 * day for a in assets)
+for series, first, count in [(prices, start - 31 * day, 306), (caps, start - day, 275)]:
+    assert len(series) == count
+    for i in range(count):
+        assert series[first + i * day].keys() == assets.keys()
+
+risk = Volatility(30)
+for month in range(3, 12):
+    order = date(2026, month, 1)
+    for asset in assets:
+        window = [prices[order - i * day][asset] for i in range(31, 0, -1)]
+        assert risk.compute(window) > 0 and caps[order - day][asset] > 0
+defi = source.get_universe("decentralized-finance-defi")
+assert set(defi) == {"aave", "chainlink", "ethena", "injective-protocol", "ondo-finance", "uniswap"}
+print("20 actifs, 6 DeFi, 180 fenêtres mensuelles validées")
+```
+
+Deux processus Python sans accès aux sockets ni aux paquets tiers ont donné
+les mêmes données et les mêmes contrôles. Cela vérifie la **relecture de cet
+instantané**, pas l'identité d'une future réponse API. Le contrôle complémentaire
+du prix USD d'ENA a utilisé l'API séparément ; ce prix n'est pas dans les trois CSV.
+
+### Limites de l'étude et questions de soutenance
+
+**1. Si aucun prix ne manque, pourquoi peut-il rester un biais de survivance ?**
+
+La couverture est complète pour les 20 paires choisies, pas pour toutes celles
+qui existaient en mars. Une paire retirée avant décembre a pu être omise. Les
+résultats décriront cet échantillon, pas tout le marché ni un indice officiel.
+
+**2. Les six actifs appartenaient-ils déjà à la DeFi au 1er mars ?**
+
+On ne peut pas l'affirmer. La catégorie est celle du 26 décembre. Elle sert
+à définir un panier fixe rétrospectif. Pour tester une stratégie réellement
+décidable à chaque date, il faudrait des archives datées des constituants,
+y compris les sorties. Le mode `require_prior_snapshot` refuse cet instantané.
+
+**3. Comment évitez-vous de profiter d'une hausse déjà observée ?**
+
+Le 1er mars, le signal s'arrête au 28 février. On achète à la clôture du
+1er mars, et le premier rendement du portefeuille est celui du 2 mars.
+Les 275 valeurs de l'indice produisent donc 274 rendements. Le décalage évite
+d'utiliser le cours d'exécution dans le signal, mais les CSV ne prouvent pas
+à quelle heure chaque donnée CoinGecko a été publiée ou révisée.
+
+**4. Pourquoi 31 clôtures et non 30 ?**
+
+Trente variations nécessitent 31 niveaux de prix. La préparation, du 29 janvier
+au 28 février, sert au calcul initial, sans ajouter de gains à la période étudiée.
+
+**5. Pourquoi mélanger des prix en USDT et des capitalisations en USD ?**
+
+Le portefeuille est valorisé en USDT. Les capitalisations en USD servent à
+classer les actifs et à calculer des proportions entre montants de même devise.
+On ne les additionne pas aux prix. Si l'USDT s'écarte du dollar, un rendement
+en USDT n'est pas un rendement en USD. Une capitalisation mondiale ne mesure
+pas non plus la liquidité disponible sur Binance.
+
+**6. Pourquoi conserver la hausse de capitalisation d'ENA ?**
+
+Elle a été confirmée par la source. Une capitalisation dépend à la fois du
+prix et de l'offre en circulation. Remplacer le chiffre par une valeur lissée
+reviendrait à inventer une donnée. La valorisation utilise les cours, pas les
+variations de capitalisation.
+
+**7. Que feriez-vous en cas de donnée manquante ou de retrait de cote ?**
+
+Arrêter le calcul si une donnée nécessaire manque, vérifier la source et
+documenter le problème. Ne pas remplacer un prix inconnu par zéro, ni
+retirer rétroactivement l'actif. Un retrait de cote nécessiterait une règle
+de sortie et un prix d'exécution justifiables.
+
+**8. Que peut-on conclure sur neuf mois ?**
+
+On peut comparer des règles sur les mêmes dates, pas établir leur supériorité
+durable. La période comporte huit rééquilibrages après l'achat initial. Les
+résultats seront bruts de frais et de glissement ; supposer des achats
+fractionnaires au cours de clôture ne garantit pas une exécution réelle.
+Une étude de robustesse devrait varier les périodes, les univers et les coûts.
+
+### Protocole pour les comparaisons à venir
+
+1. Rejouer chaque scénario en CSV sur le même dossier avec `strict_history: True`
+   dans `universe`, base 100, mêmes dates, même taux sans risque et `min_history: 31`.
+   Bitcoin seul : `assets: ["bitcoin"]` et `rebalance: once`. Autres stratégies :
+   `monthly` ; pour la DeFi, choisir `thematic` et le même identifiant de catégorie.
+   Conserver un dossier d'export par scénario.
+2. Vérifier les dates, le nombre d'actifs et les constituants à chaque ordre.
+   Si moins de dix sont admissibles, le portefeuille n'est pas un top 10 complet.
+   Avec un plafond de 20 %, moins de cinq actifs rendent le plein investissement impossible.
+
+Les deux indices de marché doivent différer **uniquement par l'allocation** :
+
+```python
+selection = {"signal": "market_cap", "top_n": 10, "min_history": 31}
+plafonne = selection | {"weighting": "market_cap", "max_weight": 0.20}
+equipondere = selection | {"weighting": "equal"}
+```
+
+Le test mensuel de [test_engine.py](tests/test_engine.py) vérifie que les deux
+indices remplacent le même constituant après un changement de classement et que
+le plus gros actif passe bien à 20 % dans l'indice plafonné.
 
 ## Chronologie et limites
 
-1. Charger les clôtures précédant le test. Un actif devient admissible après une
-   clôture au minimum ou L + 1 clôtures pour calculer L rendements. Un actif coté
-   plus tard peut entrer au prochain rééquilibrage après ce délai.
+1. Charger les clôtures précédant le test. Il faut L + 1 clôtures pour L rendements,
+   ou davantage si `min_history` l'impose. Un actif nouvellement coté peut entrer
+   au premier rééquilibrage où il remplit cette condition.
 2. À la clôture du jour J, valoriser les quantités détenues. Pour la sélection et les
    poids, utiliser uniquement les clôtures jusqu'à J−1 et la dernière observation
    de capitalisation du jour J−1 UTC. Le momentum est le rendement sur L jours.
@@ -159,9 +387,39 @@ disposer des données correspondantes.
    fournir des CSV historiques ou choisir une période plus récente. Le moteur refuse
    de remplacer une valeur passée par la capitalisation actuelle.
 
-**Biais de survivance.** La liste des paires et l'appartenance aux thèmes correspondent
-à la date de collecte. Des actifs disparus peuvent manquer et les thèmes ont pu évoluer.
-Le moteur utilise un univers fixe et ne reconstitue pas ses anciennes compositions.
+### Données absentes : cotation tardive ou trou ?
+
+- Si la première clôture demandée manque, l'API vérifie la première bougie
+  Binance de la paire et conserve sa date dans `listed_on`. Une première cotation
+  vérifiée après la fin du test explique une série vide : cet actif reste hors portefeuille.
+- En CSV, une observation plus ancienne, même hors de la fenêtre chargée, prouve
+  qu'une paire cotait déjà. Si le cours attendu manque, le moteur s'arrête. Il refuse
+  aussi les trous après la première observation et les séries vides sans justification.
+  Aucun prix ni aucune capitalisation n'est interpolé ou repris d'une autre date.
+- Pour les anciens CSV sans preuve de cotation, une série qui commence en retard
+  est signalée dans `result.unverified_listings` et à l'affichage. Par défaut, la
+  période d'observation commence au premier cours fourni. Avec
+  `universe.strict_history: True`, cette ambiguïté déclenche une erreur.
+
+### Deux biais à ne pas confondre
+
+**Anticipation des prix :** le rendement de J ne peut pas influencer le choix
+exécuté en J. Une hausse le 31 janvier peut modifier les cibles du 1er février,
+mais le nouveau portefeuille n'encaisse pas rétroactivement cette hausse.
+
+**Survivance et composition des thèmes :** les actifs retirés de Binance avant la
+collecte peuvent manquer ; les membres actuels de la DeFi ne l'étaient pas forcément
+au début du test. Le résultat conserve `snapshot_date` (date UTC de l'univers,
+pas celle des cours). Avec `universe.require_prior_snapshot: True`, il faut une
+archive datée **strictement avant** la première décision. Une collecte actuelle
+ne convient donc pas pour ce mode sur une période passée. Cette option contrôle la
+date déclarée, pas l'exhaustivité de l'archive ni les changements de composition.
+Les deux options de contrôle sont désactivées par défaut.
+
+Sans archive historique, présenter le résultat comme un **classement dans la liste
+de référence datée**, jamais comme une reconstitution de tout Binance. Une sortie
+de cote interrompt la simulation si un cours requis manque ; ne pas supprimer
+après coup l'actif concerné pour obtenir une courbe complète.
 
 Les erreurs dérivent de `BacktestError`. `DataError` signale une erreur d'API,
 un fichier invalide, une capitalisation requise manquante ou un trou de cotation après
@@ -183,6 +441,17 @@ dans le même dossier remplace ces quatre fichiers.
   des rendements, divise par leur écart-type et multiplie par √365.
   Les mesures indéfinies valent `None` en Python et sont vides en CSV.
 
+Pour n rendements quotidiens, le rendement annualisé vaut
+`(valeur_finale / valeur_initiale) ** (365 / n) - 1`. Une extrapolation hors
+plage numérique est signalée sans perdre les autres métriques. La volatilité
+annualisée est l'écart-type échantillonnal quotidien multiplié par √365.
+Il faut au moins deux rendements pour l'estimer. Une volatilité quotidienne
+inférieure ou égale à `1e-12` en rendement décimal est assimilée à zéro pour
+neutraliser les erreurs d'arrondi : Sharpe indéfini et pondération inverse refusée.
+Le drawdown est signé : de 120 à 90, il vaut `90 / 120 - 1 = −25 %`.
+
+### Architecture à expliquer à l'oral
+
 Pour suivre un calcul, commencer par `run_backtest` dans `engine.py`. Le moteur
 reçoit une `DataSource` et une `Strategy`. Cette dernière compose un signal, une
 sélection, une pondération et des contraintes. Pour ajouter un signal, hériter de
@@ -190,3 +459,8 @@ sélection, une pondération et des contraintes. Pour ajouter un signal, hérite
 le constructeur dans `SIGNALS` de `strategy.py`. Les tables `WEIGHTINGS` et
 `CONSTRAINTS` jouent le même rôle pour les autres composants. Le portefeuille
 gère ses quantités en interne et la dataclass `BacktestResult` regroupe les sorties.
+Une source sans fichiers peut hériter de `DataSource` et fournir les trois méthodes
+de lecture sans créer de dossier : `data_dir` vaut alors `None`. Le moteur détermine
+**quand** décider, la stratégie **quoi** détenir, le portefeuille **combien**
+d'unités conserver. C'est cette séparation qui permet de changer de stratégie
+sans réécrire la simulation.

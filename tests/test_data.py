@@ -5,7 +5,7 @@ import pytest
 import responses
 
 from backtesting import run_backtest
-from backtesting.data import APISource, CSVSource, midnight
+from backtesting.data import APISource, CSVSource, midnight, rate_limited
 from backtesting.exceptions import DataError
 from main import CONFIG
 
@@ -18,6 +18,8 @@ BTC = {"coin_id": "bitcoin", "base": "BTC", "target": "USDT"}
 @pytest.fixture
 def delays(monkeypatch):
     waits = []
+    # Chaque test démarre avec un budget neuf, partagé par ses instances.
+    monkeypatch.setattr(APISource, "_request", rate_limited(5)(APISource._request.__wrapped__))
     monkeypatch.setattr("backtesting.data.time.sleep", waits.append)
     return waits
 
@@ -52,6 +54,8 @@ def test_api_thematic_replay_and_rate_limit(tmp_path, delays):
         assert run_backtest(config) == live
     assert live.track_record[end] == pytest.approx(110)
     assert live.target_weights[start] == {"bitcoin": 1}
+    assert live.snapshot_date == datetime.now(UTC).date()
+    assert "survivance" in str(live)
     previous = start - timedelta(days=1)
     caps = CSVSource(tmp_path).get_market_caps(["bitcoin"], previous, start)
     assert caps[previous]["bitcoin"] == 100
@@ -99,3 +103,73 @@ def test_bad_csv(tmp_path, data):
     (tmp_path / "prices.csv").write_text(data)
     with pytest.raises(DataError):
         source.get_prices(["bitcoin"], day, day)
+
+
+def test_shared_rate_limit(tmp_path, delays):
+    first, second = APISource(tmp_path), APISource(tmp_path)
+    first._request(str, 1)
+    second._request(str, 2)
+    assert len(delays) == 1 and 11 < delays[0] <= 12
+
+
+def test_partial_download_is_not_published_and_can_be_retried(tmp_path, delays):
+    folder = tmp_path / "study"
+    day = datetime.now(UTC).date() - timedelta(days=2)
+    previous = midnight(day - timedelta(days=1)) * 1000
+    config = dict(CONFIG, source="api", data_dir=folder, start_date=str(day), end_date=str(day),
+                  universe={"type": "market", "assets": ["bitcoin"]},
+                  strategy={"signal": "market_cap"})
+    with responses.RequestsMock() as http:
+        http.get(TICKERS, json={"tickers": [BTC]})
+        http.get(BINANCE, json=[[previous, 0, 0, 0, 10], [previous + 86400000, 0, 0, 0, 11]])
+        caps_url = CG + "/coins/bitcoin/market_chart/range"
+        http.get(caps_url, json={"market_caps": []})
+        http.get(caps_url, json={"market_caps": [[previous, 100]]})
+        with pytest.raises(DataError, match="Capitalisation"):
+            run_backtest(config)
+        assert not list(tmp_path.iterdir())
+        result = run_backtest(config)
+        assert result.data_dir == folder
+        assert run_backtest(dict(config, source="csv")) == result
+        with pytest.raises(DataError, match="non vide"):
+            run_backtest(config)
+        assert run_backtest(dict(config, source="csv")) == result
+
+
+def test_common_market_snapshot_and_late_binance_listing(tmp_path, delays, monkeypatch):
+    from binance.client import Client
+
+    start = datetime.now(UTC).date() - timedelta(days=3)
+    listing = midnight(start) * 1000
+
+    def candles(self, symbol, interval, begin, end):
+        first = begin if symbol == "BTCUSDT" else listing
+        return [[stamp, 0, 0, 0, 10] for stamp in range(first, end, 86400000)]
+
+    monkeypatch.setattr(Client, "get_historical_klines", candles)
+    config = dict(CONFIG, data_dir=tmp_path, source="api", start_date=str(start),
+                  end_date=str(start + timedelta(days=1)),
+                  universe={"type": "market", "tag_category": "example", "strict_history": True})
+    with responses.RequestsMock() as http:
+        http.get(CG + "/coins/categories/list", json=[{"category_id": "example"}])
+        http.get(CG + "/coins/markets", json=[{"id": "bitcoin"}])
+        http.get(TICKERS, json={"tickers": [BTC, dict(BTC, base="ETH", coin_id="ethereum")]})
+        http.get(BINANCE, json=[[listing]])
+        market = run_backtest(config)
+    assert market.target_weights[start] == {"bitcoin": 1}
+    assert market.target_weights[start + timedelta(days=1)] == {"bitcoin": 0.5, "ethereum": 0.5}
+    replay = dict(config, source="csv")
+    assert run_backtest(replay) == market
+    theme = run_backtest(dict(replay, universe={"type": "thematic", "category": "example"}))
+    assert all(weights == {"bitcoin": 1} for weights in theme.target_weights.values())
+
+
+def test_api_detects_missing_first_candle(tmp_path, delays, monkeypatch):
+    source = APISource(tmp_path)
+    start = date(2026, 1, 1)
+    monkeypatch.setattr(source.binance, "get_historical_klines", lambda *args: [])
+    with responses.RequestsMock() as http:
+        http.get(TICKERS, json={"tickers": [BTC]})
+        http.get(BINANCE, json=[[midnight(start - timedelta(days=1)) * 1000]])
+        with pytest.raises(DataError, match="Clôture manquante"):
+            source.get_prices(source.get_universe(), start, start)

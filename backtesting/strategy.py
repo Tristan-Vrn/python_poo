@@ -27,10 +27,11 @@ class Strategy:
     selection: TopN
     weighting: Weighting
     constraints: tuple[Constraint, ...] = ()
+    min_history: int = 1
 
     @property
     def lookback(self):
-        return max(self.signal.lookback, self.weighting.lookback)
+        return max(self.min_history, self.signal.lookback, self.weighting.lookback)
 
     @property
     def needs_caps(self):
@@ -72,14 +73,20 @@ CONSTRAINTS = {"max_weight": MaxWeight}
 def build_strategy(config):
     if not isinstance(config, dict):
         raise ConfigurationError("strategy doit être un dictionnaire.")
-    unknown = config.keys() - ({"signal", "period", "top_n", "weighting"} | CONSTRAINTS.keys())
+    unknown = config.keys() - ({"signal", "period", "min_history", "top_n", "weighting"}
+                               | CONSTRAINTS.keys())
     if unknown:
         raise ConfigurationError(f"Options de stratégie inconnues : {unknown}")
     period = config.get("period", 30)
+    minimum = config.get("min_history", 1)
+    if type(minimum) is not int or minimum < 1:
+        raise ConfigurationError("min_history doit être un nombre positif de clôtures.")
+    if config.get("signal", "all") == "all" and config.get("top_n") is not None:
+        raise ConfigurationError("top_n exige un signal de classement, par exemple market_cap.")
     try:
         signal = SIGNALS[config.get("signal", "all")]
         weighting = WEIGHTINGS[config.get("weighting", "equal")]
     except (KeyError, TypeError) as exc:
         raise ConfigurationError("Signal ou pondération inconnu.") from exc
     constraints = tuple(cls(config[key]) for key, cls in CONSTRAINTS.items() if key in config)
-    return Strategy(signal(period), TopN(config.get("top_n")), weighting(period), constraints)
+    return Strategy(signal(period), TopN(config.get("top_n")), weighting(period), constraints, minimum)

@@ -6,6 +6,13 @@ from statistics import stdev
 from .exceptions import ConfigurationError
 
 
+def daily_volatility(returns):
+    """Même convention pour le classement, la pondération et le Sharpe."""
+    risk = stdev(returns)
+    # Des rendements constants peuvent différer de quelques arrondis flottants.
+    return 0.0 if risk <= 1e-12 else risk
+
+
 class Signal(ABC):
     lookback = 1  # Nombre de clôtures nécessaires, toutes antérieures à l'ordre.
     needs_caps = False
@@ -45,7 +52,7 @@ class Volatility(Signal):
 
     def compute(self, closes):
         window = closes[-self.lookback:]
-        return stdev(b / a - 1 for a, b in zip(window, window[1:]))
+        return daily_volatility(b / a - 1 for a, b in zip(window, window[1:]))
 
     def score(self, closes, cap):
         # Un risque plus faible donne un score plus élevé.
