@@ -11,6 +11,16 @@ from .exceptions import DataError
 from .signals import daily_volatility
 
 
+def drawdowns(values):
+    """Recul signé par rapport au plus haut atteint jusqu'à chaque clôture."""
+    peak = values[0]
+    series = []
+    for value in values:
+        peak = max(peak, value)
+        series.append(value / peak - 1)
+    return series
+
+
 def compute_metrics(values, risk_free_rate=0):
     returns = [b / a - 1 for a, b in zip(values, values[1:])]
     growth = values[-1] / values[0]
@@ -23,17 +33,12 @@ def compute_metrics(values, risk_free_rate=0):
             annualized = None
     daily_vol = daily_volatility(returns) if len(returns) >= 2 else None
     daily_rf = (1 + risk_free_rate) ** (1 / 365) - 1
-    peak = values[0]
-    drawdown = 0
-    for value in values:
-        peak = max(peak, value)
-        drawdown = min(drawdown, value / peak - 1)
     return {
         "total_return": growth - 1,
         "annualized_return": annualized,
         "annualized_volatility": daily_vol * sqrt(365) if daily_vol is not None else None,
         "sharpe": (mean(returns) - daily_rf) / daily_vol * sqrt(365) if daily_vol else None,
-        "max_drawdown": drawdown,
+        "max_drawdown": min(drawdowns(values)),
     }
 
 
@@ -76,7 +81,7 @@ class BacktestResult:
 
         def write(name, columns, rows):
             with (folder / f"{name}.csv").open("w", newline="", encoding="utf-8") as stream:
-                writer = csv.writer(stream)
+                writer = csv.writer(stream, lineterminator="\n")
                 writer.writerow(columns)
                 writer.writerows(rows)
 

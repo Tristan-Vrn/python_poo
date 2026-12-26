@@ -8,9 +8,10 @@ from backtesting import run_backtest
 from backtesting.data import DataSource
 from backtesting.engine import BacktestEngine, is_rebalance
 from backtesting.exceptions import ConfigurationError, DataError, StrategyError
-from backtesting.results import compute_metrics
-from backtesting.strategy import build_strategy
-from main import CONFIG
+from backtesting.results import compute_metrics, drawdowns
+from backtesting.signals import Signal
+from backtesting.strategy import SIGNALS, build_strategy
+from main import CONFIG, STUDY_DATA, export_study, run_study
 
 FIRST = date(2026, 1, 1)
 SECOND = date(2026, 1, 2)
@@ -27,6 +28,27 @@ def test_hold_vs_daily():
     assert daily.effective_weights[SECOND]["bitcoin"] == pytest.approx(0.5)
     assert daily.metrics["sharpe"] is None
     assert "110.25" in str(daily)
+
+
+def test_new_signal_on_a_theme_without_changing_engine(monkeypatch):
+    class Reversal(Signal):
+        lookback = 2
+
+        def score(self, closes, cap):
+            # Favoriser la plus forte baisse de la veille.
+            return 1 - closes[-1] / closes[-2]
+
+    monkeypatch.setitem(SIGNALS, "reversal", lambda period: Reversal())
+    config = CONFIG | {
+        "universe": {"type": "thematic", "category": "example"},
+        "strategy": {"signal": "reversal", "top_n": 1, "weighting": "equal"},
+    }
+    result = run_backtest(config)
+    # ETH a baissé de 101 à 100. Puis égalité à 0 % (BTC en premier), puis BTC monte.
+    assert result.target_weights == {
+        FIRST: {"ethereum": 1}, SECOND: {"bitcoin": 1}, LAST: {"ethereum": 1},
+    }
+    assert result.track_record[LAST] == pytest.approx(100)
 
 
 def test_calendar():
@@ -68,6 +90,12 @@ def test_metrics_independent_calculation():
     })
     assert compute_metrics([100])["annualized_return"] is None
     assert compute_metrics([100, 99])["annualized_volatility"] is None
+
+
+def test_drawdowns_reset_at_each_new_peak():
+    levels = [100, 90, 120, 90, 120, 130]
+    assert drawdowns(levels) == pytest.approx([0, -0.10, 0, -0.25, 0, 0])
+    assert compute_metrics(levels)["max_drawdown"] == pytest.approx(-0.25)
 
 
 def test_constant_growth_and_extreme_annualization():
@@ -226,3 +254,46 @@ def test_monthly_top_ten_uses_same_members_and_previous_caps(tmp_path):
         assert max(weights.values()) == pytest.approx(0.2)
         assert sum(weights.values()) == pytest.approx(1)
         assert all(w == pytest.approx(0.1) for w in equal.target_weights[day].values())
+
+
+def test_study_on_archived_data(tmp_path):
+    results = run_study()
+    sizes = {"bitcoin": 1, "top10_cap": 10, "top10_equal": 10,
+             "momentum": 5, "low_vol": 5, "defi": 6}
+    assert results.keys() == sizes.keys()
+    days = [date(2026, 3, 1) + timedelta(days=i) for i in range(275)]
+    orders = [day for day in days if day.day == 1]
+    for name, result in results.items():
+        assert list(result.track_record) == list(result.effective_weights) == days
+        assert result.track_record[days[0]] == 100
+        assert list(result.target_weights) == (orders[:1] if name == "bitcoin" else orders)
+        for day, weights in result.target_weights.items():
+            assert len(weights) == sizes[name]
+            assert result.effective_weights[day] == pytest.approx(weights)
+
+    for day in orders:
+        capped = results["top10_cap"].target_weights[day]
+        equal = results["top10_equal"].target_weights[day]
+        assert equal == pytest.approx({coin: 0.1 for coin in capped})
+        assert max(capped.values()) <= 0.20 + 1e-12
+        assert max(results["defi"].target_weights[day].values()) <= 0.30 + 1e-12
+
+    # La référence se vérifie sans simuler de portefeuille : 100 × cours / cours initial.
+    with (STUDY_DATA / "prices.csv").open() as stream:
+        btc = {date.fromisoformat(r["date"]): float(r["close"])
+               for r in csv.DictReader(stream) if r["coin_id"] == "bitcoin"}
+    expected = {d: 100 * btc[d] / btc[days[0]] for d in days}
+    assert results["bitcoin"].track_record == pytest.approx(expected)
+
+    export_study(results, tmp_path)
+    with (tmp_path / "comparaison.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert [row["strategy"] for row in rows] == list(results)
+    for row in rows:
+        result = results[row["strategy"]]
+        assert float(row["final_index"]) == result.track_record[days[-1]]
+        assert {k: float(row[k]) for k in result.metrics} == result.metrics
+    charts = {"comparaison", "performances", "drawdowns"}
+    charts.update(f"allocation_{name}" for name in results if name != "bitcoin")
+    assert {p.stem for p in tmp_path.glob("*.png")} == charts
+    assert (tmp_path / "etude_2026.pdf").read_bytes().startswith(b"%PDF-")

@@ -1,8 +1,13 @@
 # Backtesting de stratégies crypto en Python
 
+**Étude 2026** · [Rapport graphique (PDF)](outputs/study_2026/etude_2026.pdf) ·
+[Tableau des résultats](outputs/study_2026/comparaison.png) ·
+[Audit de conformité, diagramme UML et analyse financière](ETUDE.md)
+
 Le moteur simule un portefeuille de cryptomonnaies à partir de clôtures quotidiennes.
 Les stratégies sont acheteuses uniquement, sans emprunt, frais ni glissement de prix.
 Le projet utilise la bibliothèque standard pour les calculs, les dates et les CSV.
+Matplotlib sert uniquement à produire les graphiques et le rapport.
 
 **Que mesure le backtest ?** La performance d'une règle dans un **univers fixe**.
 Le classement et les poids changent aux rééquilibrages, mais une liste de paires
@@ -18,11 +23,15 @@ python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
 python main.py
+python main.py --study
 python -m pytest -q
 ```
 
 Sous Windows PowerShell, activer l'environnement avec `.venv\Scripts\Activate.ps1`.
-Les tests utilisent des fichiers temporaires et des réponses HTTP simulées.
+Sans option, le programme lance la démonstration fictive. Avec `--study`, il
+rejoue les six stratégies sur les [données archivées](data/study_2026/) et crée
+le rapport `outputs/study_2026/etude_2026.pdf`. Après installation, ni ces deux
+commandes ni les tests ne nécessitent de clé API ou de connexion.
 
 Les cours de `data/example` sont **fictifs**. Le portefeuille achète initialement
 0,5 BTC et 0,5 ETH à 100 USDT chacun. La deuxième journée, le BTC vaut 110.
@@ -226,7 +235,7 @@ Aux neuf premiers jours de mois du 1er mars au 1er novembre, les **180 couples
 (actif, date)** disposent chacun du cours d'exécution de J, des 31 clôtures
 jusqu'à J−1 et de la capitalisation de J−1. Les 180 volatilités sont non nulles
 et inversibles. Les six membres DeFi satisfont les mêmes contrôles (54/54).
-Le plafond envisagé de 30 % y est réalisable : quatre actifs au moins sont requis.
+Le plafond de 30 % y est réalisable : quatre actifs au moins sont requis.
 Le 1er mars est l'achat initial ; les huit dates suivantes sont des rééquilibrages.
 
 **Point atypique conservé : ENA.** Entre le 5 et le 6 octobre à 00:00 UTC, la
@@ -296,7 +305,7 @@ du prix USD d'ENA a utilisé l'API séparément ; ce prix n'est pas dans les tro
 
 La couverture est complète pour les 20 paires choisies, pas pour toutes celles
 qui existaient en mars. Une paire retirée avant décembre a pu être omise. Les
-résultats décriront cet échantillon, pas tout le marché ni un indice officiel.
+résultats décrivent cet échantillon, pas tout le marché ni un indice officiel.
 
 **2. Les six actifs appartenaient-ils déjà à la DeFi au 1er mars ?**
 
@@ -344,32 +353,71 @@ de sortie et un prix d'exécution justifiables.
 
 On peut comparer des règles sur les mêmes dates, pas établir leur supériorité
 durable. La période comporte huit rééquilibrages après l'achat initial. Les
-résultats seront bruts de frais et de glissement ; supposer des achats
+résultats sont bruts de frais et de glissement ; supposer des achats
 fractionnaires au cours de clôture ne garantit pas une exécution réelle.
 Une étude de robustesse devrait varier les périodes, les univers et les coûts.
 
-### Protocole pour les comparaisons à venir
+## Comparaison des six stratégies
 
-1. Rejouer chaque scénario en CSV sur le même dossier avec `strict_history: True`
-   dans `universe`, base 100, mêmes dates, même taux sans risque et `min_history: 31`.
-   Bitcoin seul : `assets: ["bitcoin"]` et `rebalance: once`. Autres stratégies :
-   `monthly` ; pour la DeFi, choisir `thematic` et le même identifiant de catégorie.
-   Conserver un dossier d'export par scénario.
-2. Vérifier les dates, le nombre d'actifs et les constituants à chaque ordre.
-   Si moins de dix sont admissibles, le portefeuille n'est pas un top 10 complet.
-   Avec un plafond de 20 %, moins de cinq actifs rendent le plein investissement impossible.
+Du **1er mars au 30 novembre 2026**, les six indices partent de 100 à la première
+clôture en USDT. Les 31 clôtures précédentes servent uniquement à préparer les
+signaux. On obtient 275 valorisations et **274 rendements**. Le taux sans risque
+est nul. Les configurations de [main.py](main.py) imposent `strict_history: True`
+et `min_history: 31`. Les signaux s'arrêtent à J−1, les ordres passent à la
+clôture J. Sauf pour Bitcoin, l'allocation est revue le premier de chaque mois.
 
-Les deux indices de marché doivent différer **uniquement par l'allocation** :
+| Stratégie | Sélection et pondération aux dates d'ordre |
+|---|---|
+| Bitcoin Buy & Hold | 100 % BTC le 1er mars, puis conservation des quantités. |
+| Top 10 plafonné | Dix plus grandes capitalisations des 20 actifs, poids proportionnels aux capitalisations, plafond de 20 %. |
+| Top 10 équipondéré | Exactement les mêmes dix actifs, à 10 % chacun. |
+| Momentum | Cinq meilleurs rendements sur 30 jours, à 20 % chacun. |
+| Faible volatilité | Cinq plus faibles volatilités sur 30 jours, poids proportionnels à l'inverse de la volatilité. |
+| DeFi | Six membres du thème archivé, pondérés par capitalisation avec un plafond de 30 %. |
 
-```python
-selection = {"signal": "market_cap", "top_n": 10, "min_history": 31}
-plafonne = selection | {"weighting": "market_cap", "max_weight": 0.20}
-equipondere = selection | {"weighting": "equal"}
-```
+### Résultats sur la période
 
-Le test mensuel de [test_engine.py](tests/test_engine.py) vérifie que les deux
-indices remplacent le même constituant après un changement de classement et que
-le plus gros actif passe bien à 20 % dans l'indice plafonné.
+| Stratégie | Indice final | Rendement total | Rendement annualisé | Volatilité annualisée | Sharpe | Drawdown maximal |
+|---|---:|---:|---:|---:|---:|---:|
+| Momentum | 141,72 | +41,72 % | +59,13 % | 63,30 % | 1,05 | −38,05 % |
+| DeFi | 110,59 | +10,59 % | +14,35 % | 68,47 % | 0,54 | −47,85 % |
+| Bitcoin Buy & Hold | 90,63 | −9,37 % | −12,28 % | 39,66 % | −0,13 | −31,94 % |
+| Faible volatilité | 86,14 | −13,86 % | −18,02 % | 32,99 % | −0,44 | −35,44 % |
+| Top 10 plafonné | 85,25 | −14,75 % | −19,16 % | 42,35 % | −0,29 | −36,20 % |
+| Top 10 équipondéré | 84,81 | −15,19 % | −19,70 % | 44,65 % | −0,27 | −37,21 % |
+
+**Trois points à expliquer à l'oral :**
+
+- Le momentum termine en tête, mais son indice passe de 226,00 le 5 octobre
+  à environ 140 le 24 novembre. Son recul de 38,05 % se mesure depuis ce
+  sommet, pas depuis la mise initiale. La DeFi subit le pire recul (47,85 %).
+- La faible volatilité réduit la dispersion des rendements quotidiens par
+  rapport au bitcoin, mais pas la pire baisse cumulée. Une succession de
+  petites pertes peut produire un drawdown important.
+- Le Top 10 plafonné devance l'équipondéré de 0,43 point de rendement
+  (avant arrondi). Leurs constituants sont identiques aux neuf dates d'ordre :
+  on isole ici l'effet des poids. Ce résultat sur neuf mois, hors coûts et
+  dans un univers choisi après la période, ne prouve pas une supériorité durable.
+
+### Lire les graphiques et retrouver les chiffres
+
+`python main.py --study` régénère les [résultats de référence](outputs/study_2026/)
+versionnés dans le dépôt. Les autres sorties locales restent ignorées par Git.
+[visualisation.py](visualisation.py) utilise les
+résultats du moteur sans relancer les simulations.
+
+- `etude_2026.pdf` réunit huit pages au format 16:9. Chaque page existe
+  aussi en PNG : tableau, performances en base 100, drawdowns et cinq cartes
+  d'allocation. Bitcoin reste à 100 % en BTC, d'où l'absence de carte dédiée.
+- Les cartes montrent les **poids effectifs** à la clôture, après les ordres.
+  Une case blanche vaut zéro. Les plafonds s'appliquent aux **poids cibles** :
+  entre deux ordres, les quantités sont fixes et les poids fluctuent avec les cours.
+- `comparaison.csv` conserve les résultats non arrondis en fractions décimales
+  (0,10 représente 10 %). Chaque stratégie a un sous-dossier avec les quatre
+  [exports détaillés](#lire-les-résultats-et-le-code).
+- Les [tests](tests/test_engine.py) comparent notamment l'indice Bitcoin à
+  `100 × cours du jour / cours initial`, vérifient les dates et les plafonds
+  des ordres et contrôlent les exports de l'étude.
 
 ## Chronologie et limites
 
@@ -451,6 +499,8 @@ neutraliser les erreurs d'arrondi : Sharpe indéfini et pondération inverse ref
 Le drawdown est signé : de 120 à 90, il vaut `90 / 120 - 1 = −25 %`.
 
 ### Architecture à expliquer à l'oral
+
+Voir le [diagramme de classes en deux vues et les justifications](ETUDE.md#2-diagramme-uml-et-décisions-de-conception).
 
 Pour suivre un calcul, commencer par `run_backtest` dans `engine.py`. Le moteur
 reçoit une `DataSource` et une `Strategy`. Cette dernière compose un signal, une
