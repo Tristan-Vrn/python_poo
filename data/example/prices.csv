@@ -1,0 +1,13 @@
+date,coin_id,close
+2025-12-29,bitcoin,90
+2025-12-29,ethereum,99
+2025-12-30,bitcoin,95
+2025-12-30,ethereum,101
+2025-12-31,bitcoin,100
+2025-12-31,ethereum,100
+2026-01-01,bitcoin,100
+2026-01-01,ethereum,100
+2026-01-02,bitcoin,110
+2026-01-02,ethereum,100
+2026-01-03,bitcoin,110
+2026-01-03,ethereum,110

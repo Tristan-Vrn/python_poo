@@ -1,0 +1,4 @@
+pycoingecko==3.2.0
+python-binance==1.0.38
+pytest==9.2.0
+responses==0.26.3
