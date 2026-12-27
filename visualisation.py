@@ -1,5 +1,6 @@
 """Figures 16:9 de l'étude 2026, directement exportables sans interface graphique."""
 
+from io import BytesIO
 from statistics import mean
 
 from matplotlib import dates, ticker
@@ -182,3 +183,42 @@ def create_report(results, tickers, folder):
         for key, result in results.items():
             if key != "bitcoin":
                 save(allocation(key, result, tickers), f"allocation_{key}")
+
+
+def lab_pdf(results, title, rule, reference, fee_rate):
+    """Bilan d'une simulation interactive, distinct du rapport fixe à six scénarios."""
+    net, gross, benchmark = results
+    days = list(net.track_record)
+    fig = Figure(figsize=(13, 8), facecolor="white")
+    fig.text(.07, .93, "LABORATOIRE CRYPTO    /    SIMULATION", color=TEAL, weight="bold")
+    fig.text(.94, .93, f"{days[0]:%d/%m/%Y} – {days[-1]:%d/%m/%Y}", ha="right", color=MUTED)
+    fig.text(.07, .855, title, color=INK, size=24, weight="bold")
+    fig.text(.07, .81, rule, color=MUTED, size=13)
+    fig.text(.07, .765, f"Capital : {net.initial_value} USDT    •    Frais : {number(fee_rate, True)} par transaction"
+             f"    •    Commissions : {number(sum(net.fees.values()))} USDT", color=INK, size=11)
+    for x, label in zip([.07, .42, .61, .75, .93],
+                        ["Indice en base 100", "Rendement", "Vol. annualisée", "Sharpe", "Recul maximal"]):
+        fig.text(x, .325, label, ha="left" if x == .07 else "right", color=MUTED, weight="bold")
+    ax = fig.add_axes([.075, .415, .86, .30])
+    ax.set_xlim(days[0], days[-1])
+    ax.set_xticks(days if len(days) <= 9 else [days[round(i * (len(days) - 1) / 8)] for i in range(9)])
+    ax.xaxis.set_major_formatter(dates.DateFormatter("%d/%m"))
+    ax.spines[:].set_visible(False)
+    ax.tick_params(length=0, colors=MUTED, pad=6)
+    ax.grid(axis="y", color=GRID)
+    rows = [(net, "Stratégie nette", TEAL, "-"), (gross, "Stratégie brute", "#BD591D", "--"),
+            (benchmark, "Réf. : " + reference, "#385B9B", ":")]
+    for i, (result, name, color, style) in enumerate(rows):
+        ax.plot(days, list(result.track_record.values()), color=color, ls=style, lw=2)
+        y = .275 - .05 * i
+        fig.text(.07, y, name, color=color, weight="bold", size=11)
+        for x, key in zip([.42, .61, .75, .93],
+                          ["total_return", "annualized_volatility", "sharpe", "max_drawdown"]):
+            fig.text(x, y, number(result.metrics[key], key != "sharpe"), color=INK, ha="right", size=11)
+    fig.text(.07, .09, "Entrée incluse, sans liquidation finale ni glissement. Référence au même tarif. "
+             "Taux sans risque nul, base 365 jours.", color=MUTED)
+    fig.text(.07, .055, "Binance et CoinGecko · Univers fixe observé le 26/12/2026 : biais de survivance possible.",
+             color=MUTED)
+    stream = BytesIO()
+    fig.savefig(stream, format="pdf", metadata={"CreationDate": None})
+    return stream.getvalue()

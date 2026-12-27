@@ -111,7 +111,7 @@ une perte cumulée depuis un sommet. »
 ### 8 · Ce que l’expérience démontre et ce qu’elle laisse ouvert | 8:15 à 9:30
 
 **À projeter :** trois lignes : « Même moteur, six configurations » ;
-« 49 tests, dont un signal ajouté sans modifier le moteur » ;
+« 59 tests, dont un signal ajouté sans modifier le moteur » ;
 « Neuf mois, univers rétrospectif, résultats bruts ».
 
 **À dire :** « Le point le plus solide est que nous pouvons reproduire la
@@ -396,11 +396,13 @@ supériorité durable. Il faut une autre période, avec les règles fixées à l
 <details>
 <summary>11. Quel serait l’effet des frais ?</summary>
 
-Le moteur de référence n’en facture pas. Dans le [calcul de sensibilité](ETUDE.md),
+Le rapport de référence est brut. Dans le [calcul de sensibilité](ETUDE.md),
 la rotation moyenne du momentum est de 67,79 % par rééquilibrage. Avec une
 hypothèse de 0,10 % sur les ventes et 0,10 % sur les achats, la performance
 passe de +41,72 % à +40,19 %. On n’a pas inclus l’entrée initiale, la liquidation
-ni le glissement. Ce n’est pas un tarif Binance observé.
+ni le glissement. Ce n’est pas un tarif Binance observé. Le laboratoire permet
+aussi de débiter les frais sur les montants réellement négociés, achat initial
+compris. Avec la même hypothèse, il donne alors +40,06 % pour le momentum.
 
 </details>
 
@@ -415,6 +417,17 @@ NEAR sans assistance. Ne pas s’attribuer un contrôle qu’on n’a pas réali
 </details>
 
 ## 6. Répétitions
+
+**Démonstration optionnelle pendant les questions (45 secondes).** Avant l'oral,
+lancer `python -m streamlit run app.py --server.address 127.0.0.1`. Garder Smart
+Momentum et choisir Momentum comme référence, avec les dates complètes et
+0,10 % de frais. Dans « Frais et indicateurs », montrer que les deux règles
+ne diffèrent que par le score : +14,90 % contre +40,06 % nets. La volatilité
+annualisée baisse de 63,26 % à 59,00 %, mais le recul maximal se dégrade de
+−38,15 % à −42,72 %. Une idée testable qui déçoit reste un résultat utile.
+Montrer ensuite [SmartMomentum](backtesting/signals.py) : deux objets calculent
+le rendement et le risque ; la classe divise l’un par l’autre. En marché
+baissier, diviser une perte par un risque élevé peut améliorer le classement.
 
 | Séance | Deux tâches maximum | Critère de réussite |
 |---|---|---|

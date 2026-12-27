@@ -30,6 +30,23 @@ def test_hold_vs_daily():
     assert "110.25" in str(daily)
 
 
+def test_net_track_includes_entry_and_last_rebalance(tmp_path):
+    result = run_backtest(CONFIG | {"initial_value": 101, "fee_rate": 0.01})
+    assert result.track_record[FIRST] == 100
+    assert result.fees == pytest.approx({FIRST: 1, SECOND: 0.05, LAST: 0.052475})
+    final = 104.95 * 1.05 - 0.052475
+    assert result.track_record[LAST] == pytest.approx(100 * final / 101)
+    assert result.metrics["total_return"] == pytest.approx(final / 101 - 1)
+    result.export_csv(tmp_path)
+    with (tmp_path / "track_record.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert float(rows[-1]["value"]) == pytest.approx(final)
+    assert sum(float(r["fee_usdt"]) for r in rows) == pytest.approx(sum(result.fees.values()))
+    assert not run_backtest(CONFIG).fees
+    with pytest.raises(ConfigurationError, match="deux clôtures"):
+        run_backtest(CONFIG | {"end_date": str(FIRST), "fee_rate": 0.01})
+
+
 def test_new_signal_on_a_theme_without_changing_engine(monkeypatch):
     class Reversal(Signal):
         lookback = 2
@@ -125,6 +142,7 @@ def test_export(tmp_path):
 @pytest.mark.parametrize("options", [
     {"start_date": "2027-01-01"}, {"end_date": "bad"}, {"source": "other"},
     {"risk_free_rate": -1}, {"initial_value": 0}, {"rebalance": "realtime"},
+    {"fee_rate": -0.01}, {"fee_rate": 1}, {"fee_rate": True}, {"fee_rate": float("nan")},
     {"universe": {"type": "thematic"}}, {"universe": {"type": "market", "assets": []}},
 ])
 def test_validation(options):

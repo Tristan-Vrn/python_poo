@@ -1,7 +1,7 @@
 """Historique quotidien et indicateurs sur un calendrier crypto de 365 jours."""
 
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from math import sqrt
 from pathlib import Path
@@ -52,12 +52,15 @@ class BacktestResult:
     data_dir: Path | None = None
     snapshot_date: date | None = None
     unverified_listings: tuple[str, ...] = ()
+    fees: dict[date, float] = field(default_factory=dict)
 
     def __str__(self):
         first, last = next(iter(self.track_record)), next(reversed(self.track_record))
         lines = [f"Backtest du {first} au {last}",
                  f"Indice final (base 100) : {self.track_record[last]:.2f}"]
         lines.append(f"Univers fixe : {self.snapshot_date or 'date non renseignée'}")
+        if self.fees:
+            lines.append(f"Frais payés : {sum(self.fees.values()):.4f} USDT")
         if self.snapshot_date is None or self.snapshot_date >= first:
             lines.append("Composition historique non garantie : biais de survivance possible.")
         if self.unverified_listings:
@@ -87,9 +90,16 @@ class BacktestResult:
 
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            write("track_record", ("date", "index", "value"),
-                  ((d, index, index * self.initial_value / 100)
-                   for d, index in self.track_record.items()))
+            columns = ["date", "index", "value"]
+            if self.fees:
+                columns.append("fee_usdt")
+            rows = []
+            for day, index in self.track_record.items():
+                row = [day, index, index * self.initial_value / 100]
+                if self.fees:
+                    row.append(self.fees.get(day, 0))
+                rows.append(row)
+            write("track_record", columns, rows)
             for name, history in (("target_weights", self.target_weights),
                                   ("effective_weights", self.effective_weights)):
                 write(name, ("date", "coin_id", "weight"),

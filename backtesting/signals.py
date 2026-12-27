@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 from statistics import stdev
 
-from .exceptions import ConfigurationError
+from .exceptions import ConfigurationError, StrategyError
 
 
 def daily_volatility(returns):
@@ -57,3 +57,18 @@ class Volatility(Signal):
     def score(self, closes, cap):
         # Un risque plus faible donne un score plus élevé.
         return -self.compute(closes)
+
+
+class SmartMomentum(Signal):
+    """Rendement sur la période divisé par la volatilité quotidienne observée."""
+
+    def __init__(self, period):
+        self.momentum = Momentum(period)
+        self.volatility = Volatility(period)
+        self.lookback = period + 1
+
+    def score(self, closes, cap):
+        risk = self.volatility.compute(closes)
+        if risk == 0:
+            raise StrategyError("Smart Momentum indéfini : volatilité nulle.")
+        return self.momentum.score(closes, cap) / risk

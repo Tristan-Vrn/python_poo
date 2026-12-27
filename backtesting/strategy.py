@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from .exceptions import ConfigurationError, DataError, StrategyError
 from .portfolio import validate_weights
-from .signals import AllAssets, MarketCap, Momentum, Signal, Volatility
+from .signals import AllAssets, MarketCap, Momentum, Signal, SmartMomentum, Volatility
 from .weighting import (Constraint, EqualWeight, InverseVolatility,
                         MarketCapWeight, MaxWeight, Weighting)
 
@@ -60,6 +60,7 @@ SIGNALS = {
     "all": lambda period: AllAssets(),
     "market_cap": lambda period: MarketCap(),
     "momentum": Momentum,
+    "smart_momentum": SmartMomentum,
     "volatility": Volatility,
 }
 WEIGHTINGS = {

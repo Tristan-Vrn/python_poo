@@ -119,12 +119,15 @@ classDiagram
     Signal <|-- AllAssets
     Signal <|-- MarketCap
     Signal <|-- Momentum
+    Signal <|-- SmartMomentum
     Signal <|-- Volatility
     Weighting <|-- EqualWeight
     Weighting <|-- MarketCapWeight
     Weighting <|-- InverseVolatility
     Constraint <|-- MaxWeight
     InverseVolatility *-- Volatility : calcule le risque
+    SmartMomentum *-- Momentum
+    SmartMomentum *-- Volatility
 ```
 
 - **Composition plutôt qu'une sous-classe par scénario.** Les losanges vides
@@ -243,6 +246,12 @@ intervalles donne exactement l'indice final moins 100, avant arrondi.
   la fréquence de négociation et donc les résultats.
 
 ### Quelle sensibilité aux frais ?
+
+**Périmètre :** cette section conserve le calcul approximatif de l'étude
+initiale, hors achat de départ. Le [laboratoire interactif](README.md#laboratoire-interactif)
+propose désormais un second calcul, directement dans le portefeuille, entrée
+comprise. À 0,10 % par transaction, on obtient +40,06 % pour le momentum
+avec ce modèle, contre +40,19 % dans l'approximation ci-dessous.
 
 L'étude principale est **brute**. Pour isoler le coût des huit rééquilibrages,
 on reconstitue les poids juste avant chaque ordre aux cours de J. La rotation

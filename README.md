@@ -5,9 +5,11 @@
 [Audit de conformité, diagramme UML et analyse financière](ETUDE.md)
 
 Le moteur simule un portefeuille de cryptomonnaies à partir de clôtures quotidiennes.
-Les stratégies sont acheteuses uniquement, sans emprunt, frais ni glissement de prix.
+Les stratégies sont acheteuses uniquement, sans emprunt ni glissement de prix.
+Les frais de transaction sont configurables, à zéro par défaut dans le moteur.
 Le projet utilise la bibliothèque standard pour les calculs, les dates et les CSV.
-Matplotlib sert uniquement à produire les graphiques et le rapport.
+Matplotlib produit les rapports. Le laboratoire interactif utilise Streamlit,
+pandas et Altair pour l'affichage, sans changer les calculs du moteur.
 
 **Que mesure le backtest ?** La performance d'une règle dans un **univers fixe**.
 Le classement et les poids changent aux rééquilibrages, mais une liste de paires
@@ -48,6 +50,86 @@ Le rendement quotidien de la dernière colonne est deux fois 5 %. Sur deux jours
 l'annualisation extrapole cette hausse sur 365 jours et donne un chiffre extrême.
 La volatilité est nulle et le ratio de Sharpe est indéfini.
 
+## Laboratoire interactif
+
+Après installation des dépendances, depuis la racine du dépôt :
+
+```bash
+python -m streamlit run app.py --server.address 127.0.0.1
+```
+
+Ouvrir l'adresse locale affichée dans le terminal. Arrêter avec Ctrl+C.
+[app.py](app.py) utilise uniquement les [CSV archivés](data/study_2026/) :
+aucune clé, aucune nouvelle collecte, aucun ordre réel.
+
+1. Partir de **Smart Momentum** ou d'un des six modèles de l'étude. Un changement
+   de modèle réinitialise les règles, mais conserve les dates, le capital, les
+   frais et la référence. Le calcul se met à jour à chaque modification.
+2. Choisir le panier de 20 actifs, le thème DeFi ou une liste de cryptos.
+   Régler le signal, le nombre maximal de titres, la fenêtre, la pondération,
+   le plafond et la fréquence. Un plafond de 100 % signifie aucune contrainte.
+   Exemple : DeFi, momentum 15 jours, Top 3, inverse de la volatilité, plafond
+   40 %, tous les 7 jours. Trois titres à 30 % ne suffiraient pas à investir 100 %.
+3. Comparer les courbes **nette, brute et de référence** en base 100, en USDT
+   ou en drawdown. La référence conserve ses propres règles sur les mêmes dates,
+   avec le même capital et les mêmes frais. Dans « Allocations », déplacer le
+   curseur pour comparer cible et poids effectifs. « Frais et indicateurs »
+   récapitule les cinq métriques et les commissions par date d'ordre.
+4. Télécharger un bilan PDF ou un ZIP de trois séries de quatre CSV et des deux
+   configurations JSON. Depuis la racine, après extraction, passer le contenu
+   de `strategie.json` lu avec `json.load` à `run_backtest` pour rejouer le net ;
+   remplacer `fee_rate` par 0 pour le brut. Aucun export n'écrase le rapport fixe.
+
+Les dates de simulation sont comprises entre le 1er mars et le 30 novembre 2026.
+L'archive commence le 29 janvier pour les cours. Une fenêtre de L jours exige
+L+1 clôtures antérieures ; au 1er mars, L vaut au maximum 30. L'interface garde
+un seuil d'entrée de 31 clôtures minimum. Périodes plus longues : décaler le départ.
+
+### Smart Momentum : que change le signal ?
+
+[SmartMomentum](backtesting/signals.py) réutilise `Momentum` et `Volatility`.
+Il divise le rendement composé de la fenêtre par l'écart-type échantillonnal
+des rendements quotidiens sur la même fenêtre. **Ce n'est pas le Sharpe.**
+Il faut au moins deux rendements et une volatilité non nulle, sinon la simulation
+est refusée. Le classement reste relatif et entièrement investi. À rendement
+négatif égal, une volatilité plus élevée rend le score moins négatif :
+la règle ne garantit donc pas un portefeuille défensif.
+
+Exemple reproductible (mêmes dates, 10 000 USDT, cinq actifs à poids égaux,
+30 jours, rééquilibrage mensuel, taux sans risque nul, frais de 0,10 % par côté) :
+
+| Signal | Brut | Net | Volatilité annualisée nette | Recul maximal net | Frais payés |
+|---|---:|---:|---:|---:|---:|
+| Momentum | +41,72 % | +40,06 % | 63,26 % | −38,15 % | 160,99 USDT |
+| Smart Momentum | +16,28 % | +14,90 % | 59,00 % | −42,72 % | 153,60 USDT |
+
+Le score ajusté réduit ici la volatilité, mais pas la perte maximale.
+Cette variante a été conçue après l'étude initiale : on la compare sur les
+mêmes données, sans prétendre à une validation indépendante.
+
+### Comment le portefeuille paie les frais
+
+Le champ de configuration **`fee_rate`** est un taux en fraction dans [0, 1[.
+Dans l'interface, le même paramètre est exprimé en pourcentage :
+**0,10 % correspond à 0,001 dans le code**. Le laboratoire démarre avec ce
+taux illustratif, pas un tarif constaté. Le rapport `--study` reste à frais nuls.
+
+- À l'entrée, avec un budget V et un taux f, le montant acheté est V / (1 + f).
+  Avec 101 USDT et 1 %, on investit 100 et on paie 1. L'indice démarre à
+  100 avant l'achat ; les frais sont prélevés immédiatement sur les quantités
+  et apparaissent dans le premier rendement. Il faut donc deux clôtures avec frais.
+- Ensuite, pour des positions courantes de valeur xᵢ et des cibles wᵢ, le
+  [portefeuille](backtesting/portfolio.py) cherche le capital net N tel que
+  `N + f × Σ |N × wᵢ − xᵢ| = V`. V est la valeur avant l'ordre à la clôture J.
+  Chaque écart représente un achat ou une vente. Les sorties intégrales comptent,
+  les lignes inchangées ne coûtent rien. Une dichotomie entre 0 et V convient :
+  pour f < 1, le membre de gauche est strictement croissant.
+- La valeur de J après rééquilibrage inclut les frais de J. Aucune liquidation
+  n'est imposée à la fin. Les frais payés sont dans `result.fees` et dans la
+  colonne `fee_usdt` de `track_record.csv` si le taux est non nul. Leur somme
+  diffère en général de l'écart de richesse final : les montants prélevés
+  ne participent plus aux hausses ni aux baisses suivantes.
+
 ## Lancer un scénario
 
 La fonction publique `run_backtest(config)` reçoit un dictionnaire et renvoie un
@@ -81,7 +163,7 @@ tous les actifs à poids égaux et un rééquilibrage mensuel.
 - `universe` accepte `market` avec une liste facultative d'identifiants CoinGecko
   ou `thematic` avec un identifiant `category`. Les thèmes proviennent de
   `/coins/categories/list`. Le thème `example` existe uniquement dans les données fictives.
-- `signal` accepte `all`, `market_cap`, `momentum` ou `volatility`. Le classement
+- `signal` accepte `all`, `market_cap`, `momentum`, `smart_momentum` ou `volatility`. Le classement
   privilégie les plus grosses capitalisations, les plus fortes hausses ou les risques
   les plus faibles. Les égalités sont départagées par identifiant alphabétique.
 - `top_n` conserve au maximum N actifs admissibles. Omettre ce champ pour les garder tous.

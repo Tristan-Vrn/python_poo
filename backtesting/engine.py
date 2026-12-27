@@ -27,8 +27,10 @@ class BacktestEngine:
         self.source = source
         self.strategy = strategy
 
-    def run(self, start, end, universe, frequency, initial_value, risk_free_rate):
-        portfolio = Portfolio(initial_value)
+    def run(self, start, end, universe, frequency, initial_value, risk_free_rate, fee_rate=0):
+        portfolio = Portfolio(initial_value, fee_rate)
+        if fee_rate and start == end:
+            raise ConfigurationError("Les frais d'entrée exigent au moins deux clôtures.")
         try:
             first = start - self.strategy.lookback * DAY
         except OverflowError as exc:
@@ -54,7 +56,7 @@ class BacktestEngine:
 
         # Les fenêtres glissantes sont alimentées APRÈS la décision de chaque jour.
         histories = {a: deque(maxlen=self.strategy.lookback) for a in assets}
-        track, targets, effective = {}, {}, {}
+        track, targets, effective, fees = {}, {}, {}, {}
         for offset in range((end - first).days + 1):
             day = first + offset * DAY
             closes = prices.get(day, {})
@@ -66,7 +68,12 @@ class BacktestEngine:
                 if is_rebalance(day, start, frequency):
                     past = {asset: list(window) for asset, window in histories.items()}
                     weights = self.strategy.compute_weights(past, caps.get(day - DAY, {}))
-                    portfolio.rebalance(weights, closes)
+                    cost = portfolio.rebalance(weights, closes)
+                    if fee_rate:
+                        fees[day] = cost
+                    # Indice initial avant achat : le premier rendement inclut l'entrée.
+                    if day != start:
+                        value -= cost
                     targets[day] = weights
                 track[day] = value / initial_value * 100
                 effective[day] = portfolio.get_weights(closes)
@@ -75,7 +82,8 @@ class BacktestEngine:
 
         metrics = compute_metrics(list(track.values()), risk_free_rate)
         return BacktestResult(track, targets, effective, metrics, initial_value,
-                              self.source.directory, snapshot, self.source.unverified_listings)
+                              self.source.directory, snapshot, self.source.unverified_listings,
+                              fees=fees)
 
 
 def validate_universe(universe):
@@ -105,7 +113,7 @@ def validate_universe(universe):
 def run_backtest(config):
     """Construit les composants à partir du dictionnaire et exécute la simulation."""
     allowed = {"start_date", "end_date", "initial_value", "source", "data_dir",
-               "universe", "strategy", "rebalance", "risk_free_rate"}
+               "universe", "strategy", "rebalance", "risk_free_rate", "fee_rate"}
     if not isinstance(config, dict) or config.keys() - allowed:
         raise ConfigurationError("Configuration invalide ou option inconnue.")
     try:
@@ -128,7 +136,7 @@ def run_backtest(config):
     strategy = build_strategy(config.get("strategy", {}))
     if "data_dir" in config and not isinstance(config["data_dir"], (str, Path)):
         raise ConfigurationError("data_dir doit être un chemin.")
-    arguments = (start, end, universe, frequency, initial, rate)
+    arguments = (start, end, universe, frequency, initial, rate, config.get("fee_rate", 0))
     if config.get("source", "csv") == "csv":
         source = CSVSource(config.get("data_dir", "data/example"))
         return BacktestEngine(source, strategy).run(*arguments)
