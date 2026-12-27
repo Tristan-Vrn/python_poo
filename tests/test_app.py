@@ -34,6 +34,21 @@ def test_lab_presets_and_custom_strategy():
     assert len(app.metric) == 4 and not app.exception and not app.error
 
 
+def test_lab_views_and_dates():
+    app = AppTest.from_file(str(STUDY_DATA.parents[1] / "app.py"), default_timeout=15).run()
+    app.session_state["view"] = "Allocations"
+    app.run()
+    assert len(app.select_slider) == 1 and len(app.dataframe) == 1
+    app.session_state["view"] = "Frais et indicateurs"
+    app.run()
+    assert len(app.table) == 1 and not app.select_slider
+    app.number_input(key="period").set_value(31).run()
+    assert "Historique insuffisant" in app.warning[0].value
+    assert not app.metric and not app.download_button
+    app.number_input(key="period").set_value(30).run()
+    assert not app.exception and len(app.download_button) == 2
+
+
 def test_lab_downloads_are_replayable():
     common = {"start_date": "2026-03-01", "end_date": "2026-03-05", "fee_rate": 0.001,
               "universe": MARKET, "data_dir": STUDY_DATA}

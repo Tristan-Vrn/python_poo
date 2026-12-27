@@ -6,7 +6,10 @@
 
 **Bilan technique :** les trois familles fonctionnent avec le même moteur. Les tests
 vérifient le contrat et les cas d'erreur, pas la disponibilité actuelle des services
-distants. L'étude mesure la performance dans un panier fixe, pas celle d'un indice
+distants. Les tests vérifient notamment qu'une période hors des limites de
+l'API est refusée avant toute requête, et que les variantes plafonnée et
+équipondérée d'un Top 3 DeFi utilisent le même classement à J−1.
+L'étude mesure la performance dans un panier fixe, pas celle d'un indice
 Binance historiquement reconstitué.
 
 | Sujet | Vérification | Preuve et portée |

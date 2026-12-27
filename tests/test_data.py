@@ -45,7 +45,7 @@ def test_api_thematic_replay_and_rate_limit(tmp_path, delays):
         })
         live = run_backtest(dict(config, source="api"))
         assert len(delays) == 4 and all(11 < wait <= 12 for wait in delays)
-        queries = [parse_qs(urlsplit(call.request.url).query) for call in http.calls]
+        queries = [parse_qs(urlsplit(str(call.request.url)).query) for call in http.calls]
         assert queries[1]["category"] == ["defi"]
         assert queries[3]["page"] == ["2"]
         assert queries[5]["symbol"] == ["BTCUSDT"]
@@ -79,6 +79,37 @@ def test_api_limits_and_errors(tmp_path, delays):
             api.get_prices(pairs, today - timedelta(days=5), today - timedelta(days=1))
 
 
+def test_invalid_api_dates_do_not_consume_quota(tmp_path):
+    today = datetime.now(UTC).date()
+    start = today - timedelta(days=366)
+    config = CONFIG | {"source": "api", "data_dir": tmp_path, "start_date": str(start),
+                       "end_date": str(today - timedelta(days=1)),
+                       "strategy": {"signal": "market_cap", "weighting": "equal"}}
+    with responses.RequestsMock() as http:
+        with pytest.raises(DataError, match="365"):
+            run_backtest(config)
+        with pytest.raises(DataError, match="clôturées"):
+            run_backtest(config | {"strategy": {}, "end_date": str(today)})
+        assert not http.calls
+    assert not list(tmp_path.iterdir())
+
+
+def test_ambiguous_pair_is_not_silently_overwritten(tmp_path, delays):
+    with responses.RequestsMock() as http:
+        http.get(TICKERS, json={"tickers": [BTC, dict(BTC, base="OTHER")]})
+        with pytest.raises(DataError, match="ambiguë"):
+            APISource(tmp_path).get_universe()
+
+
+def test_client_error_is_a_package_exception(tmp_path, monkeypatch):
+    def unavailable(**kwargs):
+        raise RuntimeError("Client indisponible")
+
+    monkeypatch.setattr("binance.client.Client", unavailable)
+    with pytest.raises(DataError, match="Initialisation"):
+        APISource(tmp_path)
+
+
 def test_caps_cannot_be_substituted_by_a_future_value(tmp_path):
     (tmp_path / "universe.csv").write_text("coin_id,symbol,category\nbitcoin,BTCUSDT,\n")
     (tmp_path / "prices.csv").write_text(
@@ -91,6 +122,8 @@ def test_caps_cannot_be_substituted_by_a_future_value(tmp_path):
 
 @pytest.mark.parametrize("data", [
     "missing,columns\n",
+    "date,coin_id,close,close\n2026-01-01,bitcoin,10,20\n",
+    "date,coin_id,close,source\n2026-01-01,bitcoin,10\n",
     "date,coin_id,close\n2026-01-01,bitcoin,-1\n",
     "date,coin_id,close\n2026-01-01,bitcoin,nan\n",
     "date,coin_id,close\n2026-01-01,bitcoin,10\n2026-01-01,bitcoin,11\n",

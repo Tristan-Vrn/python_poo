@@ -199,7 +199,7 @@ def lab_pdf(results, title, rule, reference, fee_rate):
     for x, label in zip([.07, .42, .61, .75, .93],
                         ["Indice en base 100", "Rendement", "Vol. annualisée", "Sharpe", "Recul maximal"]):
         fig.text(x, .325, label, ha="left" if x == .07 else "right", color=MUTED, weight="bold")
-    ax = fig.add_axes([.075, .415, .86, .30])
+    ax = fig.add_axes((.075, .415, .86, .30))
     ax.set_xlim(days[0], days[-1])
     ax.set_xticks(days if len(days) <= 9 else [days[round(i * (len(days) - 1) / 8)] for i in range(9)])
     ax.xaxis.set_major_formatter(dates.DateFormatter("%d/%m"))

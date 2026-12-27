@@ -315,3 +315,24 @@ def test_study_on_archived_data(tmp_path):
     charts.update(f"allocation_{name}" for name in results if name != "bitcoin")
     assert {p.stem for p in tmp_path.glob("*.png")} == charts
     assert (tmp_path / "etude_2026.pdf").read_bytes().startswith(b"%PDF-")
+
+
+def test_defi_top_three_uses_previous_caps_with_both_weightings():
+    # Même thème, même ordre, deux règles de répartition (sujet, p. 4).
+    day = date(2026, 3, 1)
+    with (STUDY_DATA / "universe.csv").open() as stream:
+        members = {r["coin_id"] for r in csv.DictReader(stream)
+                   if r["category"] == "decentralized-finance-defi"}
+    with (STUDY_DATA / "market_caps.csv").open() as stream:
+        caps = {r["coin_id"]: float(r["market_cap"]) for r in csv.DictReader(stream)
+                if r["date"] == "2026-02-28" and r["coin_id"] in members}
+    top = sorted(caps, key=lambda a: caps[a], reverse=True)[:3]
+    config = dict(CONFIG, data_dir=STUDY_DATA, start_date=str(day), end_date=str(day),
+                  universe={"type": "thematic", "category": "decentralized-finance-defi"})
+    selection = {"signal": "market_cap", "top_n": 3, "min_history": 31}
+    equal = run_backtest(config | {"strategy": selection | {"weighting": "equal"}})
+    capped = run_backtest(config | {"strategy": selection | {"weighting": "market_cap", "max_weight": 0.4}})
+    assert equal.target_weights[day] == pytest.approx({a: 1 / 3 for a in top})
+    assert capped.target_weights[day].keys() == set(top)
+    assert max(capped.target_weights[day].values()) <= 0.4
+    assert sum(capped.target_weights[day].values()) == pytest.approx(1)

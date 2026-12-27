@@ -16,7 +16,7 @@ from .exceptions import DataError
 
 class DataSource(ABC):
     # Une source en mémoire n'a pas nécessairement de dossier ni de date de collecte.
-    directory: Path | None = None
+    directory = None
     snapshot_date: date | None = None
     unverified_listings: tuple[str, ...] = ()
 
@@ -74,6 +74,8 @@ def check_universe(pairs, assets):
 
 
 class CSVSource(DataSource):
+    directory: Path
+
     def __init__(self, directory):
         super().__init__()
         self.directory = Path(directory)
@@ -83,10 +85,14 @@ class CSVSource(DataSource):
         try:
             with path.open(encoding="utf-8-sig", newline="") as stream:
                 reader = csv.DictReader(stream, strict=True)
-                if not set(columns).issubset(reader.fieldnames or []):
+                header = reader.fieldnames or []
+                # DictReader garderait en silence la dernière valeur d'un champ répété.
+                if len(header) != len(set(header)):
+                    raise DataError(f"Colonnes dupliquées dans {path}.")
+                if not set(columns).issubset(header):
                     raise DataError(f"Colonnes requises dans {path} : {columns}.")
                 for row in reader:
-                    if None in row or any(row[c] is None for c in columns):
+                    if None in row or None in row.values():
                         raise DataError(f"Ligne {reader.line_num} invalide dans {path}.")
                     yield row
         except (OSError, UnicodeError, csv.Error) as exc:
@@ -102,7 +108,7 @@ class CSVSource(DataSource):
                 continue
             if assets and asset not in assets:
                 continue
-            if not asset or not symbol.endswith("USDT") or asset in pairs:
+            if not asset.strip() or not symbol.endswith("USDT") or symbol == "USDT" or asset in pairs:
                 raise DataError(f"Paire invalide ou dupliquée pour {asset}.")
             try:
                 stamp = row.get("snapshot_date")
@@ -170,8 +176,19 @@ def midnight(day):
     return int(datetime.combine(day, day_time.min, UTC).timestamp())
 
 
+def check_api_dates(end, cap_start=None):
+    """Vérifier les bornes avant de consommer le quota de la collecte."""
+    now = datetime.now(UTC)
+    if cap_start is not None and midnight(cap_start) < (now - timedelta(days=365)).timestamp():
+        raise DataError("Historique CoinGecko limité aux 365 derniers jours.")
+    if end >= now.date():
+        raise DataError("Les API exigent des journées UTC entièrement clôturées.")
+
+
 class APISource(DataSource):
     """Un répertoire neuf par collecte, relisible ensuite par CSVSource."""
+
+    directory: Path
 
     def __init__(self, directory, tag_category=None):
         from binance.client import Client
@@ -181,9 +198,12 @@ class APISource(DataSource):
         self.directory = Path(directory)
         self.tag_category = tag_category
         self._categories = {}
-        self.gecko = CoinGeckoAPI(retries=0)
-        self.gecko.request_timeout = 20
-        self.binance = Client(ping=False, requests_params={"timeout": 20})
+        try:
+            self.gecko = CoinGeckoAPI(retries=0)
+            self.gecko.request_timeout = 20
+            self.binance = Client(ping=False, requests_params={"timeout": 20})
+        except Exception as exc:
+            raise DataError("Initialisation des clients CoinGecko et Binance impossible.") from exc
         self._pairs = {}
 
     @rate_limited(5)
@@ -243,7 +263,10 @@ class APISource(DataSource):
                 asset = row.get("coin_id")
                 if not asset or row["target"] != "USDT" or (wanted and asset not in wanted):
                     continue
-                pairs[asset] = row["base"] + "USDT"
+                symbol = row["base"] + "USDT"
+                if not row["base"] or (asset in pairs and pairs[asset] != symbol):
+                    raise DataError(f"Paire Binance absente ou ambiguë pour {asset}.")
+                pairs[asset] = symbol
                 if wanted and wanted == pairs.keys():
                     break
         except DataError:
@@ -258,8 +281,7 @@ class APISource(DataSource):
         return self._pairs
 
     def get_prices(self, assets, start, end):
-        if end >= datetime.now(UTC).date():
-            raise DataError("Binance exige des journées UTC entièrement clôturées.")
+        check_api_dates(end)
         prices = {}
         first_seen = {}
         self.listed_on.clear()
@@ -293,8 +315,7 @@ class APISource(DataSource):
         return prices
 
     def get_market_caps(self, assets, start, end):
-        if midnight(start) < (datetime.now(UTC) - timedelta(days=365)).timestamp():
-            raise DataError("Historique CoinGecko limité aux 365 derniers jours.")
+        check_api_dates(end, start)
         caps = {}
         for asset in assets:
             try:

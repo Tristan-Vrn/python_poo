@@ -111,12 +111,12 @@ une perte cumulée depuis un sommet. »
 ### 8 · Ce que l’expérience démontre et ce qu’elle laisse ouvert | 8:15 à 9:30
 
 **À projeter :** trois lignes : « Même moteur, six configurations » ;
-« 59 tests, dont un signal ajouté sans modifier le moteur » ;
+« 66 tests, dont un signal ajouté sans modifier le moteur » ;
 « Neuf mois, univers rétrospectif, résultats bruts ».
 
 **À dire :** « Le point le plus solide est que nous pouvons reproduire la
 comparaison et expliquer chaque ordre. Le momentum arrive premier ici,
-mais la sélection rétrospective, les frais absents et la concentration des gains
+mais la sélection rétrospective, les frais exclus du comparatif initial et la concentration des gains
 limitent ce qu’on peut en déduire. Pour aller plus loin, nous fixerions les
 règles avant une nouvelle période et archiverions les membres de l’univers
 à chaque décision. »
@@ -425,6 +425,8 @@ Momentum et choisir Momentum comme référence, avec les dates complètes et
 ne diffèrent que par le score : +14,90 % contre +40,06 % nets. La volatilité
 annualisée baisse de 63,26 % à 59,00 %, mais le recul maximal se dégrade de
 −38,15 % à −42,72 %. Une idée testable qui déçoit reste un résultat utile.
+Ouvrir « Personnaliser la stratégie » pour montrer les règles de sélection et
+« Méthode et configuration » pour retrouver le dictionnaire transmis au moteur.
 Montrer ensuite [SmartMomentum](backtesting/signals.py) : deux objets calculent
 le rendement et le risque ; la classe divise l’un par l’autre. En marché
 baissier, diviser une perte par un risque élevé peut améliorer le classement.

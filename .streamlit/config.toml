@@ -6,7 +6,12 @@ toolbarMode = "minimal"
 
 [theme]
 base = "light"
+paddingTop = "1rem"
+paddingBottom = "2rem"
 primaryColor = "#00796E"
 textColor = "#162C40"
 secondaryBackgroundColor = "#F0F5F6"
 borderColor = "#D9E4E6"
+
+[theme.sidebar]
+paddingTop = "1rem"

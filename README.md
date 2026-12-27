@@ -65,7 +65,8 @@ aucune clé, aucune nouvelle collecte, aucun ordre réel.
 1. Partir de **Smart Momentum** ou d'un des six modèles de l'étude. Un changement
    de modèle réinitialise les règles, mais conserve les dates, le capital, les
    frais et la référence. Le calcul se met à jour à chaque modification.
-2. Choisir le panier de 20 actifs, le thème DeFi ou une liste de cryptos.
+2. Ouvrir **Personnaliser la stratégie** pour choisir le panier de 20 actifs,
+   le thème DeFi ou une liste de cryptos.
    Régler le signal, le nombre maximal de titres, la fenêtre, la pondération,
    le plafond et la fréquence. Un plafond de 100 % signifie aucune contrainte.
    Exemple : DeFi, momentum 15 jours, Top 3, inverse de la volatilité, plafond
@@ -75,7 +76,8 @@ aucune clé, aucune nouvelle collecte, aucun ordre réel.
    avec le même capital et les mêmes frais. Dans « Allocations », déplacer le
    curseur pour comparer cible et poids effectifs. « Frais et indicateurs »
    récapitule les cinq métriques et les commissions par date d'ordre.
-4. Télécharger un bilan PDF ou un ZIP de trois séries de quatre CSV et des deux
+4. Ouvrir **Méthode et configuration** pour expliquer les règles au jury.
+   Télécharger un bilan PDF ou un ZIP de trois séries de quatre CSV et des deux
    configurations JSON. Depuis la racine, après extraction, passer le contenu
    de `strategie.json` lu avec `json.load` à `run_backtest` pour rejouer le net ;
    remplacer `fee_rate` par 0 pour le brut. Aucun export n'écrase le rapport fixe.
@@ -233,6 +235,8 @@ succès du backtest. En cas d'erreur, corriger la cause et relancer : pas de mé
 avec une tentative précédente. Un dossier non vide est refusé, pas écrasé.
 
 Les fichiers sont en UTF-8. Les trois colonnes d'origine de l'univers restent acceptées.
+Chaque nom de colonne doit être unique. Si une colonne facultative figure dans
+l'en-tête, les lignes doivent inclure le champ correspondant, même vide.
 
 | Fichier | Colonnes | Rôle |
 |---|---|---|
@@ -246,6 +250,10 @@ du même processus (environ 5 appels/minute, selon le sujet). Le quota par IP re
 partagé avec les autres processus et machines : organiser **une collecte pour le groupe**.
 Un refus HTTP 429 remonte en `DataError` ; attendre avant de relancer. La bibliothèque
 Binance assure la pagination des bougies.
+Avant le premier appel, le programme vérifie que la fin du test est une journée UTC
+terminée et, si la stratégie utilise les capitalisations, que la veille du premier
+ordre à 00:00 UTC est encore accessible dans la fenêtre de 365 jours. Cette limite
+ne s'applique pas à la relecture d'une archive CSV.
 
 ## Étude 2026 : données réelles du 1er mars au 30 novembre
 

@@ -22,6 +22,7 @@ def drawdowns(values):
 
 
 def compute_metrics(values, risk_free_rate=0):
+    """Les n clôtures fournissent n−1 rendements simples, sur une année crypto de 365 jours."""
     returns = [b / a - 1 for a, b in zip(values, values[1:])]
     growth = values[-1] / values[0]
     annualized = None
@@ -32,6 +33,7 @@ def compute_metrics(values, risk_free_rate=0):
             # Une extrapolation hors plage ne doit pas invalider les autres mesures.
             annualized = None
     daily_vol = daily_volatility(returns) if len(returns) >= 2 else None
+    # Le Sharpe compare deux taux journaliers, pas la performance composée annualisée.
     daily_rf = (1 + risk_free_rate) ** (1 / 365) - 1
     return {
         "total_return": growth - 1,

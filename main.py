@@ -23,7 +23,7 @@ CONFIG = {
 STUDY_DATA = Path(__file__).resolve().parent / "data" / "study_2026"
 MARKET = {"type": "market", "strict_history": True}
 TOP_TEN = {"signal": "market_cap", "top_n": 10}
-SCENARIOS = {
+SCENARIOS: dict[str, dict] = {
     "bitcoin": {
         "universe": MARKET | {"assets": ["bitcoin"]},
         "rebalance": "once",
@@ -51,6 +51,7 @@ SCENARIOS = {
 
 
 def run_study():
+    """Les six scénarios de référence restent bruts, indépendamment du laboratoire."""
     common = {
         "source": "csv", "data_dir": STUDY_DATA, "universe": MARKET,
         "start_date": "2026-03-01", "end_date": "2026-11-30",

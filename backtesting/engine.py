@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 from math import isfinite
 from pathlib import Path
 
-from .data import CSVSource, api_collection
+from .data import CSVSource, api_collection, check_api_dates
 from .exceptions import ConfigurationError, DataError
 from .portfolio import Portfolio
 from .results import BacktestResult, compute_metrics
@@ -64,6 +64,7 @@ class BacktestEngine:
                 if history and asset not in closes:
                     raise DataError(f"Clôture manquante pour {asset} le {day}.")
             if day >= start:
+                # La variation entre J−1 et J revient aux positions détenues AVANT l'ordre.
                 value = portfolio.get_value(closes)
                 if is_rebalance(day, start, frequency):
                     past = {asset: list(window) for asset, window in histories.items()}
@@ -142,6 +143,11 @@ def run_backtest(config):
         return BacktestEngine(source, strategy).run(*arguments)
     if config["source"] != "api":
         raise ConfigurationError("Source attendue : csv ou api.")
+    # La première capitalisation nécessaire précède l'achat d'un jour.
+    # Les CSV archivés ne sont pas soumis à la fenêtre mobile de l'API.
+    if start == date.min:
+        raise ConfigurationError("Fenêtre historique trop longue.")
+    check_api_dates(end, start - DAY if strategy.needs_caps else None)
     default = Path("data/downloads") / datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     folder = Path(config.get("data_dir", default))
     with api_collection(folder, universe.get("tag_category")) as source:

@@ -31,6 +31,7 @@ class Strategy:
 
     @property
     def lookback(self):
+        # Le seuil d'entrée peut dépasser la fenêtre utilisée pour calculer le score.
         return max(self.min_history, self.signal.lookback, self.weighting.lookback)
 
     @property
@@ -38,6 +39,7 @@ class Strategy:
         return self.signal.needs_caps or self.weighting.needs_caps
 
     def compute_weights(self, histories, caps):
+        """Filtrer avant de classer, puis appliquer les contraintes aux poids normalisés."""
         eligible = {a: values for a, values in histories.items()
                     if len(values) >= self.lookback}
         if not eligible:

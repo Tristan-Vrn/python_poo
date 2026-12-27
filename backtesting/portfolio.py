@@ -50,11 +50,12 @@ class Portfolio:
             return value * self.fee_rate / (1 + self.fee_rate)
 
         old = self._values(prices)
-        assets = old.keys() | weights.keys()
+        # Une sortie complète est une vente, même si l'actif disparaît des cibles.
+        assets = sorted(old.keys() | weights.keys())
         # Le montant investi dépend des frais, qui dépendent eux-mêmes des ordres.
         # Chercher par dichotomie le capital net qui épuise exactement le budget.
         low, high = 0.0, value
-        for _ in range(55):
+        for _ in range(55):  # Suffisant pour les 53 bits de précision d'un float.
             net = (low + high) / 2
             volume = sum(abs(net * weights.get(a, 0) - old.get(a, 0)) for a in assets)
             if net + self.fee_rate * volume > value:
