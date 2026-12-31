@@ -1,4 +1,4 @@
-"""Exemple fictif par défaut ; étude comparative hors ligne avec --study."""
+"""Comparaison hors ligne de six stratégies sur les données de 2026."""
 
 import argparse
 import csv
@@ -7,6 +7,7 @@ from pathlib import Path
 from backtesting import run_backtest
 from backtesting.data import CSVSource
 
+# Cas de contrôle sur trois jours, utilisé par les tests et par --example uniquement.
 CONFIG = {
     "start_date": "2026-01-01",
     "end_date": "2026-01-03",
@@ -86,12 +87,17 @@ def export_study(results, folder):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--study", action="store_true", help="Comparer les six stratégies de 2026")
-    if parser.parse_args().study:
-        output = Path("outputs/study_2026")
-        export_study(run_study(), output)
-        print(f"Comparaison et graphiques : {output.resolve()}")
-    else:
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--study", action="store_true", help="Lancer l'étude 2026 (par défaut)")
+    mode.add_argument("--example", action="store_true", help="Vérifier le calcul sur trois jours fictifs")
+    if parser.parse_args().example:
         result = run_backtest(CONFIG)
         print(result)
         result.export_csv("outputs")
+    else:
+        output = Path("outputs/study_2026")
+        results = run_study()
+        export_study(results, output)
+        for name, result in results.items():
+            print(f"{name:15} {result.metrics['total_return']:+.2%}")
+        print(f"Comparaison et graphiques : {output.resolve()}")

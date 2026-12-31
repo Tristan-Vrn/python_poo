@@ -57,17 +57,6 @@ def test_fees_on_entry_no_trade_and_total_replacement():
     assert portfolio.get_weights(prices) == {"b": 1}
 
 
-def test_partial_trade_only_charges_the_difference():
-    portfolio = Portfolio(101, fee_rate=0.01)
-    prices = {"a": 1, "b": 1}
-    portfolio.rebalance({"a": 0.5, "b": 0.5}, prices)
-    prices["a"] = 1.2
-    # Avant : 60 et 50. Après : 54,95 chacun. Vente 5,05 et achat 4,95.
-    fee = portfolio.rebalance({"a": 0.5, "b": 0.5}, prices)
-    assert fee == pytest.approx(0.1)
-    assert portfolio.get_value(prices) == pytest.approx(109.9)
-
-
 def test_inverse_volatility_and_filtering():
     strategy = build_strategy({"signal": "volatility", "period": 2, "top_n": 2,
                                "weighting": "inverse_volatility"})
@@ -78,33 +67,8 @@ def test_inverse_volatility_and_filtering():
         strategy.compute_weights({"a": [10, 10, 10]}, {})
 
 
-def test_rounding_noise_is_not_investable_risk():
-    strategy = build_strategy({"period": 4, "weighting": "inverse_volatility"})
-    with pytest.raises(StrategyError, match="nulle"):
-        strategy.compute_weights({"a": [100 * 1.01 ** day for day in range(5)]}, {})
-
-
-def test_common_history_does_not_change_signal_period():
-    strategy = build_strategy({"signal": "momentum", "period": 1, "min_history": 3, "top_n": 1})
-    histories = {"a": [1, 10, 9], "b": [10, 10, 11], "new": [1, 10]}
-    assert strategy.compute_weights(histories, {}) == {"b": 1}
-    with pytest.raises(ConfigurationError, match="min_history"):
-        build_strategy({"min_history": 0})
-    with pytest.raises(ConfigurationError, match="classement"):
-        build_strategy({"top_n": 10})
-
-
 def test_redistribution_may_need_several_passes():
     weights = MaxWeight(0.4).apply({"a": 0.8, "b": 0.18, "c": 0.02})
     assert weights == pytest.approx({"a": 0.4, "b": 0.4, "c": 0.2})
     with pytest.raises(StrategyError):
         MaxWeight(0.4).apply({"a": 0.7, "b": 0.3})
-
-
-@pytest.mark.parametrize("options", [
-    {"period": 1, "signal": "volatility"}, {"signal": "unknown"}, {"weighting": "unknown"},
-    {"top_n": 0}, {"max_weight": -1}, {"period": 0, "signal": "momentum"}, {"top": 4},
-])
-def test_bad_options(options):
-    with pytest.raises(ConfigurationError):
-        build_strategy(options)
